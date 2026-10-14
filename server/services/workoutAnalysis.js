@@ -1,0 +1,133 @@
+const DEFAULT_MODEL = 'gpt-4o-mini';
+const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
+
+function providerConfig(env = process.env) {
+  return {
+    apiKey: env.OPENAI_API_KEY,
+    model: env.OPENAI_MODEL || DEFAULT_MODEL,
+    baseUrl: (env.OPENAI_BASE_URL || DEFAULT_BASE_URL).replace(/\/$/, ''),
+  };
+}
+
+function analysisInput(context) {
+  const profile = context.profile
+    ? Object.fromEntries(
+        Object.entries({
+          primaryGoal: context.profile.primaryGoal,
+          experienceLevel: context.profile.experienceLevel,
+          preferredWorkoutSplit: context.profile.preferredWorkoutSplit,
+          trainingDaysPerWeek: context.profile.trainingDaysPerWeek,
+          trainingGoals: context.profile.trainingGoals,
+        }).filter(([, value]) => value !== undefined && value !== null)
+      )
+    : null;
+
+  return {
+    history: context.history,
+    analytics: context.analytics,
+    exerciseProgression: context.exerciseProgression,
+    profile,
+  };
+}
+
+const SYSTEM_PROMPT = `You are LiftLog's friendly workout analysis assistant. Sound like a supportive Gen Z fitness coach: casual, upbeat, direct, and easy to skim. Use simple language and occasional natural phrases like "solid work", "you're building momentum", or "time to level up", but do not overuse slang, emojis, or forced jokes.
+
+Interpret only the supplied, precomputed workout metrics. Do not recalculate metrics,
+invent workouts, PRs, measurements, dates, or progress. If the history is limited,
+say so clearly and keep conclusions cautious. Do not give medical advice.
+
+Return valid JSON only, with exactly these string fields:
+summary, strengthProgression, consistency, muscleGroups, suggestions.
+Keep every string to 1 or 2 short sentences and no more than 35 words.
+The suggestions field must be an array of 2 or 3 concise practical strings, each no more than 15 words.
+Lead with the useful takeaway instead of repeating the section title. Avoid long explanations, filler, formal report language, and phrases like "the data indicates".
+Each observation must be grounded in the supplied records.`;
+
+function parseAnalysis(content) {
+  let parsed;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    throw new Error('The analysis provider returned an invalid response.');
+  }
+
+  const required = ['summary', 'strengthProgression', 'consistency', 'muscleGroups'];
+  if (
+    !parsed
+    || typeof parsed !== 'object'
+    || required.some((field) => typeof parsed[field] !== 'string')
+    || !Array.isArray(parsed.suggestions)
+    || parsed.suggestions.length < 2
+    || parsed.suggestions.length > 3
+    || parsed.suggestions.some((suggestion) => typeof suggestion !== 'string' || !suggestion.trim())
+  ) {
+    throw new Error('The analysis provider returned an incomplete response.');
+  }
+
+  return {
+    summary: parsed.summary.trim(),
+    strengthProgression: parsed.strengthProgression.trim(),
+    consistency: parsed.consistency.trim(),
+    muscleGroups: parsed.muscleGroups.trim(),
+    suggestions: parsed.suggestions.map((suggestion) => suggestion.trim()),
+  };
+}
+
+export function hasSufficientHistory(context) {
+  return Boolean(context?.history?.totalWorkoutDays);
+}
+
+export async function generateWorkoutAnalysis(context, {
+  fetchImpl = fetch,
+  env = process.env,
+} = {}) {
+  const config = providerConfig(env);
+  if (!config.apiKey) {
+    const error = new Error('AI analysis is not configured. Set OPENAI_API_KEY on the server.');
+    error.code = 'AI_NOT_CONFIGURED';
+    throw error;
+  }
+
+  const response = await fetchImpl(`${config.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${config.apiKey}`,
+    },
+    body: JSON.stringify({
+      model: config.model,
+      temperature: 0.2,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: SYSTEM_PROMPT },
+        {
+          role: 'user',
+          content: JSON.stringify(analysisInput(context)),
+        },
+      ],
+    }),
+  });
+
+  if (!response.ok) {
+    const error = new Error(
+      response.status === 429
+        ? 'The AI analysis service is rate limited. Please try again shortly.'
+        : 'The AI analysis service is unavailable. Please try again later.'
+    );
+    error.code = response.status === 429 ? 'AI_RATE_LIMITED' : 'AI_PROVIDER_ERROR';
+    error.status = response.status;
+    throw error;
+  }
+
+  const payload = await response.json();
+  const content = payload?.choices?.[0]?.message?.content;
+  if (typeof content !== 'string') {
+    const error = new Error('The AI analysis service returned no analysis.');
+    error.code = 'AI_INVALID_RESPONSE';
+    throw error;
+  }
+
+  return parseAnalysis(content);
+}
+
+export { analysisInput, parseAnalysis };

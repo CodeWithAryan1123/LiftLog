@@ -3,129 +3,128 @@ import { getToken } from '../context/AuthContext';
 
 const WORKOUT_API = `${API_BASE}/api/workouts`;
 const ANALYTICS_API = `${API_BASE}/api/analytics`;
+const AI_ANALYSIS_API = `${API_BASE}/api/ai-analysis`;
+const AI_CONTEXT_API = `${API_BASE}/api/ai-context`;
+const requestCache = new Map();
 
 function headers() {
   const h = { 'Content-Type': 'application/json' };
   const token = getToken();
-  if (token) {
-    h['Authorization'] = `Bearer ${token}`;
-  }
+  if (token) h.Authorization = `Bearer ${token}`;
   return h;
 }
 
 async function fetchJson(url, options = {}) {
-  const res = await fetch(url, {
+  const isCacheable = !options.method || options.method === 'GET';
+  if (isCacheable && requestCache.has(url)) return requestCache.get(url);
+
+  const request = fetch(url, {
     ...options,
     credentials: 'include',
-    headers: {
-      ...headers(),
-      ...(options.headers || {}),
-    },
-  });
-
-  if (!res.ok) {
-    let message = 'Request failed';
-
-    try {
-      const data = await res.json();
-      message = data.error || message;
-    } catch {
+    headers: { ...headers(), ...(options.headers || {}) },
+  }).then(async (res) => {
+    if (!res.ok) {
+      let message = 'Request failed';
       try {
-        const text = await res.text();
-        if (text) {
-          message = text;
-        }
+        const data = await res.json();
+        message = data.error || message;
       } catch {
-        // Ignore unreadable bodies and keep the default message.
+        try {
+          const text = await res.text();
+          if (text) message = text;
+        } catch {
+          // Keep the default message when the response body is unreadable.
+        }
       }
+      const error = new Error(message);
+      error.status = res.status;
+      throw error;
     }
-
-    const error = new Error(message);
-    error.status = res.status;
-    throw error;
-  }
-
-  return res.json();
-}
-
-export async function saveWorkoutForDate(date, exercises) {
-  return fetchJson(`${WORKOUT_API}/${date}`, {
-    method: 'POST',
-    body: JSON.stringify({ exercises }),
+    return res.json();
   });
+
+  if (isCacheable) {
+    requestCache.set(url, request);
+    // Cache only in-flight requests. Persisting user-scoped responses could
+    // show stale data after logout and a subsequent login as another user.
+    request.then(
+      () => requestCache.delete(url),
+      () => requestCache.delete(url)
+    );
+  }
+  return request;
 }
 
-// Get all exercises logged for a specific date
-export async function getWorkoutForDate(date) {
+function invalidateWorkoutCache() {
+  for (const url of requestCache.keys()) {
+    if (url.includes('/api/workouts')) requestCache.delete(url);
+  }
+}
+
+export function getWorkoutBootstrap(date) {
+  const today = new Date(`${date}T00:00:00`);
+  const month = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+  return fetchJson(
+    `${WORKOUT_API}/bootstrap?date=${encodeURIComponent(date)}&month=${encodeURIComponent(month)}`
+  );
+}
+
+export function saveWorkoutForDate(date, exercises) {
+  invalidateWorkoutCache();
+  return fetchJson(`${WORKOUT_API}/${date}`, { method: 'POST', body: JSON.stringify({ exercises }) });
+}
+
+export function getWorkoutForDate(date) {
   return fetchJson(`${WORKOUT_API}/${date}`);
 }
 
-// Add a set to an exercise on a date
 export async function addSetToExercise(date, exerciseName, bodyPart, newSet) {
   const current = await getWorkoutForDate(date);
-  const entry = current.find((e) => e.exercise === exerciseName);
+  const entry = current.find((exercise) => exercise.exercise === exerciseName);
   const sets = entry ? [...entry.sets, newSet] : [newSet];
-
   const nextWorkouts = entry
-    ? current.map((workout) => (
-        workout.exercise === exerciseName
-          ? { ...workout, bodyPart, sets }
-          : workout
-      ))
+    ? current.map((workout) => workout.exercise === exerciseName ? { ...workout, bodyPart, sets } : workout)
     : [...current, { exercise: exerciseName, bodyPart, sets }];
-
   return saveWorkoutForDate(date, nextWorkouts);
 }
 
-// Remove a set by index
 export async function removeSet(date, exerciseName, setIndex) {
   const current = await getWorkoutForDate(date);
-  const entry = current.find((e) => e.exercise === exerciseName);
+  const entry = current.find((exercise) => exercise.exercise === exerciseName);
   if (!entry) return current;
-
-  const sets = entry.sets.filter((_, i) => i !== setIndex);
-
+  const sets = entry.sets.filter((_, index) => index !== setIndex);
   const nextWorkouts = sets.length > 0
-    ? current.map((workout) => (
-        workout.exercise === exerciseName
-          ? { ...workout, sets }
-          : workout
-      ))
+    ? current.map((workout) => workout.exercise === exerciseName ? { ...workout, sets } : workout)
     : current.filter((workout) => workout.exercise !== exerciseName);
-
   return saveWorkoutForDate(date, nextWorkouts);
 }
 
-// Update a set by index (e.g. toggle isDropSet, or edit values)
 export async function updateSet(date, exerciseName, setIndex, updatedFields) {
   const current = await getWorkoutForDate(date);
-  const entry = current.find((e) => e.exercise === exerciseName);
+  const entry = current.find((exercise) => exercise.exercise === exerciseName);
   if (!entry || !entry.sets[setIndex]) return current;
-
-  const sets = entry.sets.map((s, i) =>
-    i === setIndex ? { ...s, ...updatedFields } : s
-  );
-
-  const nextWorkouts = current.map((workout) =>
-    workout.exercise === exerciseName
-      ? { ...workout, sets }
-      : workout
-  );
-
+  const sets = entry.sets.map((set, index) => index === setIndex ? { ...set, ...updatedFields } : set);
+  const nextWorkouts = current.map((workout) => workout.exercise === exerciseName ? { ...workout, sets } : workout);
   return saveWorkoutForDate(date, nextWorkouts);
 }
 
-// Get dates that have workouts (for calendar dots)
-export async function getWorkoutDates(month) {
+export function getWorkoutDates(month) {
   const query = month ? `?month=${encodeURIComponent(month)}` : '';
   return fetchJson(`${WORKOUT_API}/dates${query}`);
 }
 
-// Get all personal records
-export async function getAllPRs() {
+export function getAllPRs() {
   return fetchJson(`${WORKOUT_API}/prs`);
 }
 
-export async function getWorkoutAnalytics(range = 'month') {
+export function getWorkoutAnalytics(range = 'month') {
   return fetchJson(`${ANALYTICS_API}?range=${encodeURIComponent(range)}`);
+}
+
+export function generateWorkoutAnalysis() {
+  return fetchJson(AI_ANALYSIS_API, { method: 'POST' });
+}
+
+export function getAIContext() {
+  return fetchJson(AI_CONTEXT_API);
 }

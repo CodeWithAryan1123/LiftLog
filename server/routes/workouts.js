@@ -7,6 +7,55 @@ const router = Router();
 // All routes require auth
 router.use(auth);
 
+// Load the data needed for the initial dashboard in one request. The queries
+// run concurrently so the client does not pay three network round trips.
+router.get('/bootstrap', async (req, res) => {
+  const { date, month } = req.query;
+  if (
+    typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)
+    || typeof month !== 'string' || !/^\d{4}-\d{2}$/.test(month)
+  ) {
+    return res.status(400).json({ error: 'Invalid bootstrap date or month.' });
+  }
+
+  try {
+    const monthStart = `${month}-01`;
+    const nextMonth = new Date(`${monthStart}T00:00:00Z`);
+    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+    const nextMonthStart = nextMonth.toISOString().slice(0, 10);
+
+    const [workoutResult, monthDatesResult, allDatesResult] = await Promise.all([
+      query(
+        'SELECT exercises FROM workouts WHERE user_id = $1 AND date = $2',
+        [req.userId, date]
+      ),
+      query(
+        `SELECT TO_CHAR(date, 'YYYY-MM-DD') AS date
+         FROM workouts
+         WHERE user_id = $1 AND date >= $2 AND date < $3
+         ORDER BY date`,
+        [req.userId, monthStart, nextMonthStart]
+      ),
+      query(
+        `SELECT TO_CHAR(date, 'YYYY-MM-DD') AS date
+         FROM workouts
+         WHERE user_id = $1
+         ORDER BY date`,
+        [req.userId]
+      ),
+    ]);
+
+    res.json({
+      workout: workoutResult.rows.length > 0 ? workoutResult.rows[0].exercises : [],
+      monthDates: monthDatesResult.rows.map((row) => row.date),
+      allDates: allDatesResult.rows.map((row) => row.date),
+    });
+  } catch (err) {
+    console.error('GET /bootstrap error:', err.message);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 // Validate date param format (YYYY-MM-DD)
 router.param('date', (req, res, next, date) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
@@ -74,11 +123,14 @@ router.get('/dates', async (req, res) => {
       if (!/^\d{4}-\d{2}$/.test(month)) {
         return res.status(400).json({ error: 'Invalid month format. Expected YYYY-MM.' });
       }
+      const monthStart = `${month}-01`;
+      const nextMonth = new Date(`${monthStart}T00:00:00Z`);
+      nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
       result = await query(
         `SELECT TO_CHAR(date, 'YYYY-MM-DD') AS date FROM workouts
-         WHERE user_id = $1 AND TO_CHAR(date, 'YYYY-MM') = $2
+         WHERE user_id = $1 AND date >= $2 AND date < $3
          ORDER BY date`,
-        [req.userId, month]
+        [req.userId, monthStart, nextMonth.toISOString().slice(0, 10)]
       );
     } else {
       result = await query(

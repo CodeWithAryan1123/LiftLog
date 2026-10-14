@@ -55,6 +55,7 @@ test('builds a structured context from normal and drop sets', () => {
   assert.equal(context.analytics.muscleGroups[0].totalSets, 3);
   assert.equal(context.analytics.muscleGroups[0].lastTrainedDate, '2026-01-08');
   assert.equal(context.exerciseProgression[0].exercise, 'Bench Press');
+  assert.equal(context.exerciseProgression[0].performances.length, 2);
   assert.equal(context.exerciseProgression[0].bestEstimated1RM, 82.33);
   assert.deepEqual(context.exerciseProgression[0].previousPerformance, {
     date: '2026-01-01',
@@ -105,7 +106,7 @@ test('returns null consistency when one workout date cannot establish a span', (
   });
 
   assert.equal(context.analytics.allTime.consistencyPercent, null);
-  assert.equal(context.analytics.allTime.workoutFrequencyPerWeek, 0);
+  assert.equal(context.analytics.allTime.workoutFrequencyPerWeek, null);
 });
 
 test('scopes the database query to the authenticated user id', async () => {

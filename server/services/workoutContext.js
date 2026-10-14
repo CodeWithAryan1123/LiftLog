@@ -109,6 +109,7 @@ function exerciseProgression(rows) {
     return {
       exercise: progression.exercise,
       bodyPart: progression.bodyPart,
+      performances,
       firstDate: first?.date || null,
       latestDate: latest?.date || null,
       latestPerformance: latest,
@@ -182,7 +183,7 @@ export function buildWorkoutContext({ workouts = [], profile = null }) {
         summary: metrics.summary,
         workoutFrequencyPerWeek: dateSpanDays
           ? round((workoutDays / dateSpanDays) * 7)
-          : 0,
+          : null,
         consistencyPercent: dateSpanDays
           ? round((workoutDays / dateSpanDays) * 100)
           : null,

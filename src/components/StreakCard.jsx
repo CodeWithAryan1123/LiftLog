@@ -3,11 +3,16 @@ import { getWorkoutDates } from '../utils/storage';
 import { calculateWorkoutStreak } from '../utils/streak';
 import './StreakCard.css';
 
-export default function StreakCard({ refreshKey }) {
+export default function StreakCard({ refreshKey, initialDates, bootstrapReady }) {
   const [streak, setStreak] = useState(0);
   const [error, setError] = useState('');
 
   useEffect(() => {
+    if (!bootstrapReady) return undefined;
+    if (initialDates) {
+      setStreak(calculateWorkoutStreak(initialDates));
+      return undefined;
+    }
     let active = true;
     setError('');
     getWorkoutDates()
@@ -25,7 +30,7 @@ export default function StreakCard({ refreshKey }) {
     return () => {
       active = false;
     };
-  }, [refreshKey]);
+  }, [refreshKey, initialDates, bootstrapReady]);
 
   return (
     <div className="streak-card" aria-label="Workout streak">

@@ -8,7 +8,13 @@ const MONTHS = [
 ];
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-export default function Calendar({ selectedDate, onSelectDate, refreshKey }) {
+export default function Calendar({
+  selectedDate,
+  onSelectDate,
+  refreshKey,
+  initialDates,
+  bootstrapReady,
+}) {
   const today = new Date();
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth());
@@ -17,6 +23,11 @@ export default function Calendar({ selectedDate, onSelectDate, refreshKey }) {
 
   // Fetch workout dates from API when month or refreshKey changes
   useEffect(() => {
+    if (!bootstrapReady) return undefined;
+    if (initialDates) {
+      setWorkoutDates(new Set(initialDates));
+      return undefined;
+    }
     let active = true;
     setError('');
     const monthStr = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`;
@@ -36,7 +47,7 @@ export default function Calendar({ selectedDate, onSelectDate, refreshKey }) {
     return () => {
       active = false;
     };
-  }, [viewYear, viewMonth, refreshKey]);
+  }, [viewYear, viewMonth, refreshKey, bootstrapReady, initialDates]);
 
   const firstDay = new Date(viewYear, viewMonth, 1).getDay();
   const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();

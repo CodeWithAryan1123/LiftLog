@@ -4,7 +4,7 @@ import Calendar from './components/Calendar';
 import BodyPartSelector from './components/BodyPartSelector';
 import ExerciseList from './components/ExerciseList';
 import StreakCard from './components/StreakCard';
-import { getWorkoutForDate } from './utils/storage';
+import { getWorkoutBootstrap } from './utils/storage';
 import './App.css';
 
 // Lazy-load components that are not needed on initial paint
@@ -36,6 +36,7 @@ function AppContent() {
   const [dayWorkouts, setDayWorkouts] = useState([]);
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState('');
+  const [bootstrap, setBootstrap] = useState(null);
 
   const refresh = useCallback(() => setRefreshKey((k) => k + 1), []);
 
@@ -45,10 +46,11 @@ function AppContent() {
     let cancelled = false;
     setDataError('');
     setDataLoading(true);
-    getWorkoutForDate(selectedDate)
+    getWorkoutBootstrap(selectedDate)
       .then((data) => {
         if (!cancelled) {
-          setDayWorkouts(data);
+          setDayWorkouts(data.workout);
+          setBootstrap(data);
         }
       })
       .catch((err) => {
@@ -182,11 +184,17 @@ function AppContent() {
       {activeTab === 'workout' ? (
         <main className="app-main">
           <aside className="app-sidebar">
-            <StreakCard refreshKey={refreshKey} />
+            <StreakCard
+              refreshKey={refreshKey}
+              initialDates={bootstrap?.allDates}
+              bootstrapReady={Boolean(bootstrap)}
+            />
             <Calendar
               selectedDate={selectedDate}
               onSelectDate={setSelectedDate}
               refreshKey={refreshKey}
+              initialDates={bootstrap?.monthDates}
+              bootstrapReady={Boolean(bootstrap)}
             />
 
             <div className="day-card">

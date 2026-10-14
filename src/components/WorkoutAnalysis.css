@@ -1,0 +1,75 @@
+.workout-analysis-panel { margin-top: 1.5rem; padding: 1.5rem; border: 1px solid var(--border-default); border-radius: var(--r-xl); background: var(--bg-surface); box-shadow: var(--shadow-md); }
+.workout-analysis-head { display: flex; justify-content: space-between; gap: 1.5rem; align-items: flex-start; margin-bottom: 1.5rem; }
+.workout-analysis-head h2 { margin: 0.2rem 0 0.3rem; font-size: clamp(1.45rem, 2.5vw, 2rem); letter-spacing: -0.03em; }
+.workout-analysis-head p:not(.analytics-eyebrow) { margin: 0; color: var(--text-muted); }
+.workout-analysis-button { padding: 0.7rem 1rem; border: 1px solid var(--border-active); border-radius: var(--r-sm); color: var(--accent); background: var(--accent-soft); font-weight: 700; white-space: nowrap; }
+.workout-analysis-button:hover:not(:disabled) { background: var(--accent-medium); }
+.workout-analysis-button:disabled { cursor: wait; opacity: 0.6; }
+.coach-last-updated { display: block; margin-top: 0.55rem; color: var(--text-muted); }
+.workout-analysis-error { margin-bottom: 1rem; padding: 0.8rem 1rem; border: 1px solid rgba(240,113,120,.2); border-radius: var(--r-sm); color: var(--danger); background: var(--danger-soft); }
+.coach-summary-grid, .coach-dashboard-grid { display: grid; grid-template-columns: 1.5fr 1fr; gap: 1rem; }
+.coach-summary-card, .coach-transparency-card, .coach-panel { border: 1px solid var(--border-default); border-radius: var(--r-lg); background: var(--bg-card); }
+.coach-summary-card { padding: 1.25rem; }
+.coach-transparency-card { display: flex; flex-direction: column; justify-content: center; padding: 1.25rem; }
+.coach-card-kicker { color: var(--accent); font-size: 0.72rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+.coach-quality { float: right; padding: .25rem .5rem; border-radius: var(--r-pill); font-size: .67rem; letter-spacing: .03em; }
+.coach-quality-limited { color: var(--warning); background: var(--warning-soft); }
+.coach-quality-developing { color: var(--accent); background: var(--accent-soft); }
+.coach-quality-established { color: var(--success); background: var(--success-soft); }
+.coach-summary-text { max-width: 700px; margin: .85rem 0 1.25rem; color: var(--text-primary); font-size: 1.05rem; line-height: 1.6; }
+.coach-summary-notes { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
+.coach-summary-notes div { padding: .75rem; border-radius: var(--r-sm); background: rgba(255,255,255,.035); }
+.coach-summary-notes span, .coach-summary-notes strong { display: block; }
+.coach-summary-notes span { margin-bottom: .3rem; color: var(--text-muted); font-size: .72rem; }
+.coach-summary-notes strong { color: var(--text-secondary); font-size: .84rem; font-weight: 500; line-height: 1.45; }
+.coach-transparency-card strong { margin-top: .65rem; font-size: 1.15rem; }
+.coach-transparency-card p { margin: .25rem 0 .8rem; color: var(--text-secondary); }
+.coach-transparency-card small { color: var(--text-muted); line-height: 1.45; }
+.coach-section { margin-top: 1.25rem; }
+.coach-section-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: .8rem; }
+.coach-section-heading h3 { font-size: 1.05rem; }
+.coach-section-heading p { margin-top: .15rem; color: var(--text-muted); font-size: .82rem; }
+.coach-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: .75rem; }
+.coach-metric { min-width: 0; padding: 1rem; border: 1px solid var(--border-default); border-radius: var(--r-md); background: var(--bg-card); }
+.coach-metric span, .coach-metric small { display: block; color: var(--text-secondary); }
+.coach-metric span { font-size: .82rem; }
+.coach-metric strong { display: block; margin: .4rem 0 .25rem; font-size: 1.25rem; white-space: nowrap; }
+.coach-metric small { color: var(--text-muted); font-size: .76rem; line-height: 1.35; }
+.coach-trend { margin-left: .2rem; font-size: 1rem; }
+.coach-trend-up { color: var(--success); }
+.coach-trend-down { color: var(--danger); }
+.coach-dashboard-grid { grid-template-columns: 1.15fr .85fr; }
+.coach-panel { padding: 1.1rem; }
+.coach-chart-wrap { padding-top: .4rem; }
+.coach-chart-legend, .coach-chart-dates { display: flex; justify-content: space-between; color: var(--text-muted); font-size: .72rem; }
+.coach-chart-legend i { display: inline-block; width: 7px; height: 7px; margin-right: .35rem; border-radius: 50%; background: var(--accent); }
+.coach-chart { display: block; width: 100%; height: auto; margin: .6rem 0 .15rem; overflow: visible; }
+.coach-chart-axis { stroke: var(--border-default); stroke-width: 1; }
+.coach-chart-line { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.coach-chart-point { fill: var(--bg-card); stroke: var(--accent); stroke-width: 2; }
+.coach-chart-label { fill: var(--text-muted); font-size: 10px; }
+.coach-progression-meta { display: flex; justify-content: space-between; margin-top: .8rem; color: var(--text-secondary); font-size: .82rem; }
+.coach-not-enough { display: grid; align-content: center; min-height: 160px; padding: 1rem; border: 1px dashed var(--border-default); border-radius: var(--r-sm); }
+.coach-not-enough strong { color: var(--text-secondary); }
+.coach-not-enough p { margin-top: .35rem; color: var(--text-muted); font-size: .82rem; line-height: 1.5; }
+.coach-muscles { display: grid; gap: 1rem; }
+.coach-muscle-row > div:first-child { display: flex; justify-content: space-between; gap: 1rem; margin-bottom: .4rem; }
+.coach-muscle-row span { color: var(--text-secondary); font-size: .85rem; }
+.coach-muscle-row small { color: var(--text-muted); font-size: .72rem; }
+.coach-muscle-track { height: 7px; overflow: hidden; border-radius: var(--r-pill); background: var(--bg-elevated); }
+.coach-muscle-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.coach-recommendations { display: grid; grid-template-columns: repeat(2, 1fr); gap: .8rem; }
+.coach-recommendation { display: flex; gap: .8rem; padding: 1rem; border: 1px solid var(--border-default); border-radius: var(--r-md); background: var(--bg-card); }
+.coach-recommendation-index { color: var(--accent); font-size: .75rem; font-weight: 800; }
+.coach-recommendation-title { display: flex; justify-content: space-between; gap: .8rem; }
+.coach-recommendation-title strong { font-size: .86rem; }
+.coach-recommendation-title span { color: var(--accent); font-size: .68rem; }
+.coach-recommendation p { margin: .4rem 0; color: var(--text-secondary); font-size: .84rem; line-height: 1.45; }
+.coach-recommendation small { color: var(--text-muted); font-size: .7rem; }
+.coach-loading, .coach-empty { padding: 3rem 1rem; text-align: center; color: var(--text-muted); }
+.coach-loading-dot { display: inline-block; width: 8px; height: 8px; margin-right: .5rem; border-radius: 50%; background: var(--accent); }
+.coach-empty-icon { display: block; margin-bottom: .6rem; color: var(--accent); font-size: 1.8rem; }
+.coach-empty h3 { color: var(--text-primary); }
+.coach-empty p { max-width: 420px; margin: .45rem auto 0; line-height: 1.5; }
+@media (max-width: 800px) { .coach-summary-grid, .coach-dashboard-grid { grid-template-columns: 1fr; } .coach-metrics { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 560px) { .workout-analysis-panel { padding: 1rem; } .workout-analysis-head { flex-direction: column; } .workout-analysis-button { width: 100%; } .coach-summary-notes, .coach-recommendations { grid-template-columns: 1fr; } .coach-metric { padding: .8rem; } .coach-metric strong { font-size: 1.05rem; } .coach-quality { float: none; display: inline-block; margin-left: .35rem; } }

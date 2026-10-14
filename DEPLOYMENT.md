@@ -17,6 +17,9 @@ Set backend environment variables in Render:
 - `MONGODB_URI=<your_mongodb_connection_string>`
 - `JWT_SECRET=<a_strong_random_secret>`
 - `FRONTEND_URLS=https://<your-vercel-domain>`
+- `OPENAI_API_KEY=<server-side provider key>`
+- `OPENAI_MODEL=gpt-4o-mini` (optional; defaults to `gpt-4o-mini`)
+- `OPENAI_BASE_URL=https://api.openai.com/v1` (optional; supports compatible providers)
 
 If you add a custom frontend domain, include both origins in `FRONTEND_URLS` separated by commas:
 
