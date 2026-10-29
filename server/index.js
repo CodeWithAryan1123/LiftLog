@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import requestLogger from './middleware/logging.js';
+import performanceMiddleware from './middleware/performance.js';
 import { initDb, closeDb } from './db.js';
 import authRoutes from './routes/auth.js';
 import workoutRoutes from './routes/workouts.js';
@@ -31,6 +32,7 @@ app.use(cors({
 }));
 app.use(express.json());
 app.use(requestLogger);
+app.use(performanceMiddleware);
 
 // Routes
 app.use('/api/auth', authRoutes);
@@ -73,6 +75,7 @@ process.on('SIGTERM', () => shutdown('🛑 Received SIGTERM, shutting down grace
 
 // Connect to PostgreSQL and start server
 async function start() {
+  const startedAt = process.hrtime.bigint();
   try {
     if (!process.env.DATABASE_URL) {
       throw new Error('DATABASE_URL environment variable is missing.');
@@ -84,7 +87,9 @@ async function start() {
     await initDb();
     console.log('✅ Connected to PostgreSQL — tables ready');
     server = app.listen(PORT, () => {
+      const durationMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
       console.log(`🚀 Server running on http://localhost:${PORT}`);
+      console.info(`[perf] server_ready duration_ms=${Math.round(durationMs * 100) / 100}`);
     });
   } catch (err) {
     console.error('❌ PostgreSQL connection failed:', err.message);

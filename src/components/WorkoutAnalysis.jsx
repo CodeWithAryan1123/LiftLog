@@ -84,15 +84,34 @@ export default function WorkoutAnalysis() {
     }
   }
 
-  useEffect(() => { loadContext(); }, []);
+  useEffect(() => {
+    let cancelled = false;
+    const loadWhenIdle = () => {
+      if (!cancelled) loadContext();
+    };
+    const idleCallback = window.requestIdleCallback;
+    if (idleCallback) {
+      const idleId = idleCallback(loadWhenIdle, { timeout: 1500 });
+      return () => {
+        cancelled = true;
+        window.cancelIdleCallback?.(idleId);
+      };
+    }
+
+    const timeoutId = window.setTimeout(loadWhenIdle, 500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+    };
+  }, []);
 
   async function handleGenerate() {
     setLoading(true);
     setError('');
     try {
-      const [analysis, freshContext] = await Promise.all([generateWorkoutAnalysis(), getAIContext()]);
-      setResult(analysis);
-      setContext(freshContext);
+      const generated = await generateWorkoutAnalysis();
+      setResult(generated);
+      setContext(generated.context);
       setLastGenerated(new Date());
     } catch (err) {
       setResult(null);

@@ -3,6 +3,10 @@ import pg from 'pg';
 const { Pool } = pg;
 
 const isProduction = process.env.NODE_ENV === 'production';
+const configuredSlowQueryThreshold = Number(process.env.SLOW_QUERY_THRESHOLD_MS);
+const SLOW_QUERY_THRESHOLD_MS = Number.isFinite(configuredSlowQueryThreshold)
+  ? Math.max(0, configuredSlowQueryThreshold)
+  : 100;
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
@@ -20,7 +24,17 @@ const pool = new Pool({
  * @returns {Promise<pg.QueryResult>}
  */
 export function query(text, params) {
-  return pool.query(text, params);
+  const startedAt = process.hrtime.bigint();
+  return pool.query(text, params).then((result) => {
+    const durationMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
+    if (durationMs >= SLOW_QUERY_THRESHOLD_MS) {
+      const operation = text.trim().split(/\s+/, 1)[0].toUpperCase();
+      console.info(
+        `[perf] db_query operation=${operation} duration_ms=${Math.round(durationMs * 100) / 100}`
+      );
+    }
+    return result;
+  });
 }
 
 /**
@@ -28,6 +42,7 @@ export function query(text, params) {
  * Called once on server startup.
  */
 export async function initDb() {
+  const startedAt = process.hrtime.bigint();
   await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
       id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -50,6 +65,7 @@ export async function initDb() {
 
     CREATE INDEX IF NOT EXISTS idx_workouts_user_id ON workouts(user_id);
     CREATE INDEX IF NOT EXISTS idx_workouts_date    ON workouts(date);
+    CREATE INDEX IF NOT EXISTS idx_workouts_user_date ON workouts(user_id, date);
 
     CREATE TABLE IF NOT EXISTS workout_profiles (
       user_id                  UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -63,6 +79,8 @@ export async function initDb() {
     );
 
   `);
+  const durationMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
+  console.info(`[perf] database_init duration_ms=${Math.round(durationMs * 100) / 100}`);
 }
 
 /**

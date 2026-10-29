@@ -587,7 +587,8 @@
   letter-spacing: 0.8px;
 }
 
-.wl-field input {
+.wl-field input,
+.wl-field select {
   width: 100%;
   min-width: 0;
   padding: 10px 12px;
@@ -601,12 +602,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-.wl-field input:focus {
+.wl-field input:focus,
+.wl-field select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-.wl-drop-stage-row .wl-field input:focus {
+.wl-drop-stage-row .wl-field input:focus,
+.wl-drop-stage-row .wl-field select:focus {
   border-color: #f78c6c;
   box-shadow: 0 0 0 3px rgba(247, 140, 108, 0.2);
 }

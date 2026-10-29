@@ -14,7 +14,7 @@ Use these settings:
 Set backend environment variables in Render:
 
 - `NODE_ENV=production`
-- `MONGODB_URI=<your_mongodb_connection_string>`
+- `DATABASE_URL=<your_postgresql_connection_string>`
 - `JWT_SECRET=<a_strong_random_secret>`
 - `FRONTEND_URLS=https://<your-vercel-domain>`
 - `OPENAI_API_KEY=<server-side provider key>`
@@ -51,3 +51,27 @@ Then redeploy frontend.
 - `vercel.json` is included for SPA route fallback.
 - `render.yaml` is included for Render blueprint-based setup.
 - Production auth cookie is configured with `SameSite=None; Secure` so Vercel <-> Render credentials work.
+
+## Performance timing diagnostics
+
+The backend emits redacted timing records to Render logs:
+
+- `server_ready` measures process startup through `listen`.
+- `database_init` measures startup database initialization.
+- `request` measures authenticated and unauthenticated API request duration.
+- `db_query` is emitted for queries at or above `SLOW_QUERY_THRESHOLD_MS`.
+
+Set `SLOW_QUERY_THRESHOLD_MS=0` temporarily when collecting a complete query
+timing sample. Restore the default threshold (100 ms) afterward to keep logs
+lightweight. These records include only the SQL operation name, route path,
+HTTP status, and durations; request bodies, tokens, user identifiers, and SQL
+parameters are not logged.
+
+For initial-load measurements, compare the first and subsequent requests for:
+
+1. `/api/auth/me`
+2. `/api/workouts/bootstrap`
+
+Compare `server_ready` and `database_init` after a cold start with warm
+requests. A large first-request delay with normal query timings indicates
+Render startup or network latency rather than a PostgreSQL query bottleneck.

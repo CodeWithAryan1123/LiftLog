@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import { addSetToExercise, updateSet, removeSet, getAllPRs } from '../utils/storage';
 import './WorkoutLogger.css';
 
+const KG_TO_LB = 2.20462;
+
 export default function WorkoutLogger({
   exerciseName,
   bodyPart,
@@ -20,6 +22,7 @@ export default function WorkoutLogger({
   const [addingDropToSetIndex, setAddingDropToSetIndex] = useState(null);
   const [inlineDropWeight, setInlineDropWeight] = useState('');
   const [inlineDropReps, setInlineDropReps] = useState('');
+  const [weightUnit, setWeightUnit] = useState('kg');
   const [saving, setSaving] = useState(false);
   const [currentPR, setCurrentPR] = useState(null);
   const [error, setError] = useState('');
@@ -63,6 +66,43 @@ export default function WorkoutLogger({
     );
   }
 
+  function convertToKg(value) {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return 0;
+    return weightUnit === 'lbs' ? numeric / KG_TO_LB : numeric;
+  }
+
+  function convertFromKg(value) {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return 0;
+    return weightUnit === 'lbs' ? numeric * KG_TO_LB : numeric;
+  }
+
+  function formatWeight(value) {
+    const converted = convertFromKg(value);
+    const rounded = Math.round(converted * 100) / 100;
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/\.?0+$/, '');
+  }
+
+  function convertDraftValue(value, toUnit) {
+    if (value === '') return '';
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return value;
+    const converted = toUnit === 'lbs' ? numeric * KG_TO_LB : numeric / KG_TO_LB;
+    const rounded = Math.round(converted * 100) / 100;
+    return String(rounded);
+  }
+
+  function handleWeightUnitChange(nextUnit) {
+    if (nextUnit === weightUnit) return;
+    setWeight((prev) => convertDraftValue(prev, nextUnit));
+    setInlineDropWeight((prev) => convertDraftValue(prev, nextUnit));
+    setDropStages((prev) =>
+      prev.map((stage) => ({ ...stage, weight: convertDraftValue(stage.weight, nextUnit) }))
+    );
+    setWeightUnit(nextUnit);
+  }
+
   async function handleAddSet(e) {
     e.preventDefault();
     if (saving) return;
@@ -70,7 +110,7 @@ export default function WorkoutLogger({
     if (isDropSet) {
       const validDrops = dropStages
         .filter((s) => s.weight !== '' && s.reps !== '')
-        .map((s) => ({ weight: Number(s.weight), reps: Number(s.reps) }));
+        .map((s) => ({ weight: convertToKg(s.weight), reps: Number(s.reps) }));
 
       if (validDrops.length === 0) return;
 
@@ -121,7 +161,7 @@ export default function WorkoutLogger({
 
       try {
         const newSet = {
-          weight: Number(weight),
+          weight: convertToKg(weight),
           reps: Number(reps),
           isDropSet: false,
         };
@@ -188,7 +228,7 @@ export default function WorkoutLogger({
 
       const nextDrops = [
         ...existingDrops,
-        { weight: Number(inlineDropWeight), reps: Number(inlineDropReps) },
+        { weight: convertToKg(inlineDropWeight), reps: Number(inlineDropReps) },
       ];
       const maxWeight = Math.max(...nextDrops.map((d) => d.weight));
       const totalSetReps = nextDrops.reduce((sum, d) => sum + d.reps, 0);
@@ -268,7 +308,7 @@ export default function WorkoutLogger({
           {currentPR && (
             <div className="wl-pr-row">
               <span className="wl-pr-icon">🏆</span>
-              <span className="wl-pr-text">PR: <strong>{currentPR.weight} kg</strong> × {currentPR.reps} reps</span>
+              <span className="wl-pr-text">PR: <strong>{formatWeight(currentPR.weight)} {weightUnit}</strong> × {currentPR.reps} reps</span>
             </div>
           )}
 
@@ -306,7 +346,7 @@ export default function WorkoutLogger({
                         {isDrop ? 'DROP' : 'Normal'}
                       </button>
                       <span className="wl-row-weight">
-                        {set.weight} <small className="wl-unit">kg</small>
+                        {formatWeight(set.weight)} <small className="wl-unit">{weightUnit}</small>
                       </span>
                       <span className="wl-row-reps">
                         {set.reps} <small className="wl-unit">reps</small>
@@ -333,7 +373,7 @@ export default function WorkoutLogger({
                                   {dIdx === 0 ? '1st' : `Drop ${dIdx}`}
                                 </span>
                                 <span className="wl-chain-values">
-                                  <strong>{drop.weight}kg</strong> × {drop.reps}
+                                  <strong>{formatWeight(drop.weight)} {weightUnit}</strong> × {drop.reps}
                                 </span>
                                 {dropsList.length > 1 && (
                                   <button
@@ -373,7 +413,7 @@ export default function WorkoutLogger({
                             <div className="wl-inline-add-inputs">
                               <input
                                 type="number"
-                                placeholder="Weight (kg)"
+                                placeholder={`Weight (${weightUnit})`}
                                 value={inlineDropWeight}
                                 onChange={(e) => setInlineDropWeight(e.target.value)}
                                 min="0"
@@ -434,6 +474,17 @@ export default function WorkoutLogger({
                 Drop Set
               </button>
             </div>
+            <div className="wl-field">
+              <label>Unit</label>
+              <select
+                value={weightUnit}
+                onChange={(e) => handleWeightUnitChange(e.target.value)}
+                disabled={saving}
+              >
+                <option value="kg">kg</option>
+                <option value="lbs">lbs</option>
+              </select>
+            </div>
 
             {isDropSet ? (
               /* Drop Set multi-stage builder */
@@ -452,7 +503,7 @@ export default function WorkoutLogger({
                         {sIdx === 0 ? '1st (Initial)' : `Drop ${sIdx}`}
                       </span>
                       <div className="wl-field">
-                        <label>Weight (kg)</label>
+                        <label>Weight ({weightUnit})</label>
                         <input
                           type="number"
                           value={stage.weight}
@@ -500,7 +551,7 @@ export default function WorkoutLogger({
               /* Normal set inputs */
               <div className="wl-inputs-row">
                 <div className="wl-field">
-                  <label>Weight (kg)</label>
+                  <label>Weight ({weightUnit})</label>
                   <input
                     type="number"
                     value={weight}

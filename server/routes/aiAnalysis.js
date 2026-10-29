@@ -23,6 +23,7 @@ router.post('/', async (req, res) => {
     const analysis = await generateWorkoutAnalysis(context);
     return res.json({
       analysis,
+      context,
       history: {
         totalWorkoutDays: context.history.totalWorkoutDays,
         firstWorkoutDate: context.history.firstWorkoutDate,
