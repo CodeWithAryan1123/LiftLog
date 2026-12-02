@@ -1,5 +1,4 @@
-import { useState, useEffect } from 'react';
-import { getWorkoutDates } from '../utils/storage';
+import { useState, useMemo } from 'react';
 import './Calendar.css';
 
 const MONTHS = [
@@ -11,43 +10,12 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export default function Calendar({
   selectedDate,
   onSelectDate,
-  refreshKey,
-  initialDates,
-  bootstrapReady,
+  dates,
 }) {
   const today = new Date();
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth());
-  const [workoutDates, setWorkoutDates] = useState(new Set());
-  const [error, setError] = useState('');
-
-  // Fetch workout dates from API when month or refreshKey changes
-  useEffect(() => {
-    if (!bootstrapReady) return undefined;
-    if (initialDates) {
-      setWorkoutDates(new Set(initialDates));
-      return undefined;
-    }
-    let active = true;
-    setError('');
-    const monthStr = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`;
-    getWorkoutDates(monthStr)
-      .then((dates) => {
-        if (active) {
-          setWorkoutDates(new Set(dates));
-        }
-      })
-      .catch((err) => {
-        console.error(err);
-        if (active) {
-          setWorkoutDates(new Set());
-          setError(err.message || 'Unable to load calendar data');
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [viewYear, viewMonth, refreshKey, bootstrapReady, initialDates]);
+  const workoutDates = useMemo(() => new Set(dates), [dates]);
 
   const firstDay = new Date(viewYear, viewMonth, 1).getDay();
   const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
@@ -101,11 +69,6 @@ export default function Calendar({
         <h2 className="cal-title">{MONTHS[viewMonth]} {viewYear}</h2>
         <button className="cal-nav" onClick={nextMonth} aria-label="Next month">›</button>
       </div>
-      {error && (
-        <div className="cal-error" role="alert">
-          {error}
-        </div>
-      )}
       <div className="cal-weekdays">
         {DAYS.map((d) => (
           <div key={d} className="cal-weekday">{d}</div>

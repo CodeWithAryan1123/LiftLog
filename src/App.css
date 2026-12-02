@@ -127,37 +127,6 @@
 }
 
 /* Loading */
-.app-loading {
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  color: var(--text-muted);
-  font-size: 0.85rem;
-}
-
-.app-loading-spinner {
-  width: 32px;
-  height: 32px;
-  border: 3px solid var(--border-subtle);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: spin 0.7s linear infinite;
-}
-
-.app-loading-spinner.small {
-  width: 20px;
-  height: 20px;
-  border-width: 2px;
-  margin: 8px auto;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
 /* ─── Layout ─── */
 .app-main {
   display: grid;

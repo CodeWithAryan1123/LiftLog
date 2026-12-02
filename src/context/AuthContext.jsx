@@ -36,34 +36,55 @@ async function readResponse(res) {
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => Boolean(getToken()));
+  const [sessionError, setSessionError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  function retrySession() {
+    setSessionError(false);
+    setLoading(true);
+    setAttempt((previous) => previous + 1);
+  }
 
   useEffect(() => {
+    const token = getToken();
+    if (!token) {
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30_000);
     async function verifySession() {
-      const token = getToken();
-      if (!token) {
-        setLoading(false);
-        return;
-      }
       try {
         const res = await fetch(`${API}/me`, {
+          signal: controller.signal,
           credentials: 'include',
           headers: { Authorization: `Bearer ${token}` },
         });
-        if (!res.ok) throw new Error('Invalid session');
         const data = await readResponse(res);
-        if (!cancelled) setUser(data);
+        if (cancelled) return;
+        if (res.status === 401 || (res.status === 404 && data?.error === 'User not found')) {
+          if (getToken() === token) saveToken(null);
+          setUser(null);
+          return;
+        }
+        if (!res.ok || !data?.id) throw new Error('Session verification unavailable');
+        setUser(data);
       } catch {
-        saveToken(null);
-        if (!cancelled) setUser(null);
+        if (!cancelled) setSessionError(true);
       } finally {
+        clearTimeout(timeout);
         if (!cancelled) setLoading(false);
       }
     }
     verifySession();
-    return () => { cancelled = true; };
-  }, []);
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [attempt]);
 
   async function login(email, password) {
     const res = await fetch(`${API}/login`, {
@@ -107,5 +128,5 @@ export function AuthProvider({ children }) {
     }
   }
 
-  return <AuthContext.Provider value={{ user, loading, login, signup, logout }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ user, loading, sessionError, retrySession, login, signup, logout }}>{children}</AuthContext.Provider>;
 }

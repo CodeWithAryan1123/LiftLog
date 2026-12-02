@@ -7,8 +7,6 @@ const router = Router();
 // All routes require auth
 router.use(auth);
 
-// Load the data needed for the initial dashboard in one request. The queries
-// run concurrently so the client does not pay three network round trips.
 router.get('/bootstrap', async (req, res) => {
   const { date, month } = req.query;
   if (
@@ -19,36 +17,18 @@ router.get('/bootstrap', async (req, res) => {
   }
 
   try {
-    const monthStart = `${month}-01`;
-    const nextMonth = new Date(`${monthStart}T00:00:00Z`);
-    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
-    const nextMonthStart = nextMonth.toISOString().slice(0, 10);
-
-    const [workoutResult, monthDatesResult, allDatesResult] = await Promise.all([
-      query(
-        'SELECT exercises FROM workouts WHERE user_id = $1 AND date = $2',
-        [req.userId, date]
-      ),
-      query(
-        `SELECT TO_CHAR(date, 'YYYY-MM-DD') AS date
-         FROM workouts
-         WHERE user_id = $1 AND date >= $2 AND date < $3
-         ORDER BY date`,
-        [req.userId, monthStart, nextMonthStart]
-      ),
-      query(
-        `SELECT TO_CHAR(date, 'YYYY-MM-DD') AS date
-         FROM workouts
-         WHERE user_id = $1
-         ORDER BY date`,
-        [req.userId]
-      ),
-    ]);
-
+    const result = await query(
+      `SELECT
+         (SELECT exercises FROM workouts WHERE user_id = $1 AND date = $2) AS workout,
+         ARRAY(SELECT TO_CHAR(date, 'YYYY-MM-DD') FROM workouts
+               WHERE user_id = $1 ORDER BY date) AS dates`,
+      [req.userId, date]
+    );
+    const { workout, dates } = result.rows[0];
     res.json({
-      workout: workoutResult.rows.length > 0 ? workoutResult.rows[0].exercises : [],
-      monthDates: monthDatesResult.rows.map((row) => row.date),
-      allDates: allDatesResult.rows.map((row) => row.date),
+      workout: workout ?? [],
+      monthDates: dates.filter((day) => day.startsWith(month)),
+      allDates: dates,
     });
   } catch (err) {
     console.error('GET /bootstrap error:', err.message);

@@ -1,8 +1,3 @@
-function parseDate(dateString) {
-  const [year, month, day] = dateString.split('-').map(Number);
-  return new Date(year, month - 1, day);
-}
-
 function formatDate(date) {
   return [
     date.getFullYear(),
@@ -26,30 +21,13 @@ function previousTrainingDate(date) {
  * still breaks it.
  */
 export function calculateWorkoutStreak(workoutDates, today = new Date()) {
-  const dates = new Set(
-    workoutDates.filter((date) => parseDate(date).getDay() !== 0)
-  );
-  const currentDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const latestDate = [...dates]
-    .map(parseDate)
-    .filter((date) => date <= currentDate)
-    .sort((a, b) => b - a)[0];
-
-  if (!latestDate) return 0;
-
-  const expectedLatest = currentDate.getDay() === 0
-    ? previousTrainingDate(currentDate)
-    : currentDate;
-  const latestDateString = formatDate(latestDate);
-  const expectedLatestString = formatDate(expectedLatest);
-  const yesterdayString = formatDate(previousTrainingDate(currentDate));
-
-  if (latestDateString !== expectedLatestString && latestDateString !== yesterdayString) {
-    return 0;
+  const dates = new Set(workoutDates);
+  let date = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  if (date.getDay() === 0 || !dates.has(formatDate(date))) {
+    date = previousTrainingDate(date);
   }
 
   let streak = 0;
-  let date = latestDate;
   while (dates.has(formatDate(date))) {
     streak += 1;
     date = previousTrainingDate(date);

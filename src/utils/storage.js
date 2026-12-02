@@ -15,13 +15,15 @@ function headers() {
 }
 
 async function fetchJson(url, options = {}) {
-  const isCacheable = !options.method || options.method === 'GET';
-  if (isCacheable && requestCache.has(url)) return requestCache.get(url);
+  const requestHeaders = { ...headers(), ...(options.headers || {}) };
+  const isCacheable = requestHeaders.Authorization && (!options.method || options.method === 'GET');
+  const key = JSON.stringify([url, requestHeaders.Authorization]);
+  if (isCacheable && requestCache.has(key)) return requestCache.get(key);
 
   const request = fetch(url, {
     ...options,
     credentials: 'include',
-    headers: { ...headers(), ...(options.headers || {}) },
+    headers: requestHeaders,
   }).then(async (res) => {
     if (!res.ok) {
       let message = 'Request failed';
@@ -44,13 +46,13 @@ async function fetchJson(url, options = {}) {
   });
 
   if (isCacheable) {
-    requestCache.set(url, request);
+    requestCache.set(key, request);
     // Cache only in-flight requests. Persisting user-scoped responses could
     // show stale data after logout and a subsequent login as another user.
-    request.then(
-      () => requestCache.delete(url),
-      () => requestCache.delete(url)
-    );
+    const release = () => {
+      if (requestCache.get(key) === request) requestCache.delete(key);
+    };
+    request.then(release, release);
   }
   return request;
 }
