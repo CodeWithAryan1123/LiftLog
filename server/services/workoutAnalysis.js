@@ -48,7 +48,9 @@ function parseAnalysis(content) {
   try {
     parsed = JSON.parse(content);
   } catch {
-    throw new Error('The analysis provider returned an invalid response.');
+    const error = new Error('The analysis provider returned an invalid response.');
+    error.code = 'AI_INVALID_RESPONSE';
+    throw error;
   }
 
   const required = ['summary', 'strengthProgression', 'consistency', 'muscleGroups'];
@@ -61,7 +63,9 @@ function parseAnalysis(content) {
     || parsed.suggestions.length > 3
     || parsed.suggestions.some((suggestion) => typeof suggestion !== 'string' || !suggestion.trim())
   ) {
-    throw new Error('The analysis provider returned an incomplete response.');
+    const error = new Error('The analysis provider returned an incomplete response.');
+    error.code = 'AI_INVALID_RESPONSE';
+    throw error;
   }
 
   return {

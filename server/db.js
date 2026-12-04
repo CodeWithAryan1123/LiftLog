@@ -8,7 +8,7 @@ const SLOW_QUERY_THRESHOLD_MS = Number.isFinite(configuredSlowQueryThreshold)
   ? Math.max(0, configuredSlowQueryThreshold)
   : 100;
 
-const pool = new Pool({
+export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   max: 10,
   idleTimeoutMillis: 30000,
@@ -76,6 +76,22 @@ export async function initDb() {
       training_goals           TEXT[] NOT NULL DEFAULT '{}',
       created_at               TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at               TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS workout_drafts (
+      user_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      date          DATE NOT NULL,
+      exercise_name VARCHAR(255) NOT NULL,
+      draft         JSONB NOT NULL,
+      updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (user_id, date, exercise_name)
+    );
+
+    CREATE TABLE IF NOT EXISTS workout_mutations (
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      operation_id UUID NOT NULL,
+      result JSONB NOT NULL,
+      PRIMARY KEY (user_id, operation_id)
     );
 
   `);

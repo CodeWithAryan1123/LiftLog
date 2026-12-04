@@ -106,6 +106,7 @@ export function calculateMetrics(rows) {
 
       const muscleMetrics = muscles.get(muscle);
       const exerciseMetrics = exercises.get(entry.exercise);
+      let dayBest = 0;
       (Array.isArray(entry.sets) ? entry.sets : []).forEach((set) => {
         addSet(dayMetrics, set);
         addSet(muscleMetrics, set);
@@ -113,11 +114,14 @@ export function calculateMetrics(rows) {
 
         const estimated = getSetEstimated1RM(set);
         exerciseMetrics.estimated1RM = Math.max(exerciseMetrics.estimated1RM, estimated);
-        if (!exerciseMetrics.firstEstimated1RM) {
-          exerciseMetrics.firstEstimated1RM = estimated;
-        }
-        exerciseMetrics.latestEstimated1RM = estimated;
+        dayBest = Math.max(dayBest, estimated);
       });
+      if (!exerciseMetrics.firstDate) {
+        exerciseMetrics.firstDate = workout.date;
+        exerciseMetrics.firstEstimated1RM = dayBest;
+      }
+      exerciseMetrics.latestEstimated1RM = dayBest;
+      exerciseMetrics.latestDate = workout.date;
     });
   });
 
@@ -174,7 +178,9 @@ router.get('/', async (req, res) => {
     const previous = calculateMetrics(previousRows);
     const periodDays = start
       ? Math.max(1, Math.floor((Date.now() - new Date(`${start}T00:00:00`).getTime()) / 86400000) + 1)
-      : 0;
+      : currentRows.length > 1
+        ? Math.max(1, Math.floor((new Date(`${currentRows.at(-1).date}T00:00:00`) - new Date(`${currentRows[0].date}T00:00:00`)) / 86400000) + 1)
+        : 0;
     const workouts = current.workoutDates.size;
     const previousWorkouts = previous.workoutDates.size;
     const progress = previousWorkouts > 0
@@ -214,7 +220,7 @@ router.get('/', async (req, res) => {
           ...exercise,
           volume: round(exercise.volume),
           estimated1RM: round(exercise.estimated1RM),
-          progression: exercise.firstEstimated1RM
+          progression: exercise.firstDate !== exercise.latestDate && exercise.firstEstimated1RM
             ? round(((exercise.latestEstimated1RM - exercise.firstEstimated1RM) / exercise.firstEstimated1RM) * 100)
             : 0,
         }))

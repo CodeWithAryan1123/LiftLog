@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { query } from '../db.js';
+import { pool, query } from '../db.js';
 import auth from '../middleware/auth.js';
 
 const router = Router();
@@ -67,8 +67,8 @@ function validateExercises(exercises) {
       if (!Number.isFinite(Number(set.weight)) || Number(set.weight) < 0) {
         return 'Set weight must be a non-negative number.';
       }
-      if (!Number.isFinite(Number(set.reps)) || Number(set.reps) <= 0) {
-        return 'Set reps must be greater than zero.';
+      if (!Number.isInteger(Number(set.reps)) || Number(set.reps) <= 0) {
+        return 'Set reps must be a positive whole number.';
       }
       if (set.drops !== undefined) {
         if (!Array.isArray(set.drops) || set.drops.length === 0) {
@@ -79,7 +79,7 @@ function validateExercises(exercises) {
             !drop
             || !Number.isFinite(Number(drop.weight))
             || Number(drop.weight) < 0
-            || !Number.isFinite(Number(drop.reps))
+            || !Number.isInteger(Number(drop.reps))
             || Number(drop.reps) <= 0
           ) {
             return 'Drop stage weight and reps must be valid positive values.';
@@ -91,6 +91,86 @@ function validateExercises(exercises) {
 
   return null;
 }
+
+export function validateDraft(draft) {
+  if (!draft || typeof draft !== 'object' || Array.isArray(draft)) {
+    return 'Draft must be an object.';
+  }
+  const fields = ['weight', 'reps'];
+  for (const field of fields) {
+    if (draft[field] !== undefined && typeof draft[field] !== 'string') {
+      return `Draft ${field} must be a string.`;
+    }
+  }
+  if (draft.weightUnit !== undefined && !['kg', 'lbs'].includes(draft.weightUnit)) {
+    return 'Draft weight unit is invalid.';
+  }
+  if (draft.isDropSet !== undefined && typeof draft.isDropSet !== 'boolean') {
+    return 'Draft set type is invalid.';
+  }
+  if (draft.dropStages !== undefined) {
+    if (!Array.isArray(draft.dropStages) || draft.dropStages.length > 12) {
+      return 'Draft drop stages are invalid.';
+    }
+    if (draft.dropStages.some((stage) => (
+      !stage || typeof stage !== 'object'
+      || (stage.weight !== undefined && typeof stage.weight !== 'string')
+      || (stage.reps !== undefined && typeof stage.reps !== 'string')
+    ))) {
+      return 'Draft drop stages are invalid.';
+    }
+  }
+  return null;
+}
+
+// Drafts are authenticated and stored server-side so unfinished workout data
+// is not placed in browser storage.
+router.get('/drafts/:date/:exerciseName', async (req, res) => {
+  try {
+    const result = await query(
+      `SELECT draft FROM workout_drafts
+       WHERE user_id = $1 AND date = $2 AND exercise_name = $3`,
+      [req.userId, req.params.date, req.params.exerciseName]
+    );
+    res.json(result.rows[0]?.draft || null);
+  } catch (err) {
+    console.error('GET /drafts error:', err.message);
+    res.status(500).json({ error: 'Unable to load workout draft' });
+  }
+});
+
+router.put('/drafts/:date/:exerciseName', async (req, res) => {
+  const validationError = validateDraft(req.body?.draft);
+  if (validationError) return res.status(400).json({ error: validationError });
+
+  try {
+    const result = await query(
+      `INSERT INTO workout_drafts (user_id, date, exercise_name, draft, updated_at)
+       VALUES ($1, $2, $3, $4::jsonb, NOW())
+       ON CONFLICT (user_id, date, exercise_name) DO UPDATE
+         SET draft = EXCLUDED.draft, updated_at = NOW()
+       RETURNING draft`,
+      [req.userId, req.params.date, req.params.exerciseName, JSON.stringify(req.body.draft)]
+    );
+    res.json(result.rows[0].draft);
+  } catch (err) {
+    console.error('PUT /drafts error:', err.message);
+    res.status(500).json({ error: 'Unable to save workout draft' });
+  }
+});
+
+router.delete('/drafts/:date/:exerciseName', async (req, res) => {
+  try {
+    await query(
+      'DELETE FROM workout_drafts WHERE user_id = $1 AND date = $2 AND exercise_name = $3',
+      [req.userId, req.params.date, req.params.exerciseName]
+    );
+    res.json({ success: true });
+  } catch (err) {
+    console.error('DELETE /drafts error:', err.message);
+    res.status(500).json({ error: 'Unable to clear workout draft' });
+  }
+});
 
 // GET /api/workouts/dates?month=2026-07
 // Returns array of date strings that have workouts
@@ -189,6 +269,79 @@ router.get('/prs', async (req, res) => {
   } catch (err) {
     console.error('GET /prs error:', err.message);
     res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Apply a set change to the latest day while holding one transaction lock.
+router.post('/:date/sets', async (req, res) => {
+  const { operationId, action, exercise, bodyPart, set, setIndex, expectedSet } = req.body || {};
+  if (!/^[0-9a-f-]{36}$/i.test(operationId || '')
+    || !['add', 'update', 'remove'].includes(action)
+    || typeof exercise !== 'string' || !exercise.trim()
+    || (action !== 'add' && (!Number.isInteger(setIndex) || setIndex < 0))
+    || (action === 'add' && validateExercises([{ exercise, bodyPart, sets: [set] }]))) {
+    return res.status(400).json({ error: 'Invalid set mutation.' });
+  }
+
+  const client = await pool.connect().catch(() => null);
+  if (!client) return res.status(503).json({ error: 'Database unavailable' });
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [req.userId, req.params.date]);
+    const prior = await client.query(
+      'SELECT result FROM workout_mutations WHERE user_id = $1 AND operation_id = $2',
+      [req.userId, operationId]
+    );
+    if (prior.rows.length) {
+      await client.query('COMMIT');
+      return res.json(prior.rows[0].result);
+    }
+    const current = await client.query(
+      'SELECT exercises FROM workouts WHERE user_id = $1 AND date = $2',
+      [req.userId, req.params.date]
+    );
+    const exercises = current.rows[0]?.exercises || [];
+    const entry = exercises.find((item) => item.exercise === exercise);
+    if (action === 'add') {
+      if (entry) entry.sets.push(set);
+      else exercises.push({ exercise, bodyPart, sets: [set] });
+    } else {
+      if (!entry?.sets[setIndex] || JSON.stringify(entry.sets[setIndex]) !== JSON.stringify(expectedSet)) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'This set changed on another device. Reload the day and try again.' });
+      }
+      if (action === 'update') entry.sets[setIndex] = set;
+      else {
+        entry.sets.splice(setIndex, 1);
+        if (!entry.sets.length) exercises.splice(exercises.indexOf(entry), 1);
+      }
+    }
+    const validationError = validateExercises(exercises);
+    if (validationError) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: validationError });
+    }
+    if (exercises.length) {
+      await client.query(
+        `INSERT INTO workouts (user_id, date, exercises) VALUES ($1, $2, $3::jsonb)
+         ON CONFLICT (user_id, date) DO UPDATE SET exercises = EXCLUDED.exercises, updated_at = NOW()`,
+        [req.userId, req.params.date, JSON.stringify(exercises)]
+      );
+    } else {
+      await client.query('DELETE FROM workouts WHERE user_id = $1 AND date = $2', [req.userId, req.params.date]);
+    }
+    await client.query(
+      'INSERT INTO workout_mutations (user_id, operation_id, result) VALUES ($1, $2, $3::jsonb)',
+      [req.userId, operationId, JSON.stringify(exercises)]
+    );
+    await client.query('COMMIT');
+    res.json(exercises);
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('POST /:date/sets error:', err.message);
+    res.status(500).json({ error: 'Unable to save set' });
+  } finally {
+    client.release();
   }
 });
 
