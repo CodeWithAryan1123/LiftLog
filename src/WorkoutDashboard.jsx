@@ -39,18 +39,18 @@ export default function WorkoutDashboard() {
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState('');
   const [dates, setDates] = useState(null);
-  const lastHistoryLoad = useRef({ version: null, time: 0 });
+  const lastHistoryLoad = useRef(0);
 
   const refresh = useCallback(() => setRefreshKey((k) => k + 1), []);
 
-  // Fetch workouts when date or refreshKey changes
+  // The mutation response already contains the updated day, so only date
+  // navigation needs to fetch it again.
   useEffect(() => {
     let cancelled = false;
     setDataError('');
     setDataLoading(true);
-    const history = lastHistoryLoad.current;
-    const needsHistory = history.version !== refreshKey
-      || Date.now() - history.time >= HISTORY_MAX_AGE_MS;
+    const needsHistory = !lastHistoryLoad.current
+      || Date.now() - lastHistoryLoad.current >= HISTORY_MAX_AGE_MS;
     const request = needsHistory
       ? getWorkoutBootstrap(selectedDate)
       : getWorkoutForDate(selectedDate);
@@ -60,7 +60,7 @@ export default function WorkoutDashboard() {
           setDayWorkouts(needsHistory ? data.workout : data);
           if (needsHistory) {
             setDates(data.allDates);
-            lastHistoryLoad.current = { version: refreshKey, time: Date.now() };
+            lastHistoryLoad.current = Date.now();
           }
         }
       })
@@ -77,7 +77,7 @@ export default function WorkoutDashboard() {
         }
       });
     return () => { cancelled = true; };
-  }, [selectedDate, refreshKey]);
+  }, [selectedDate]);
 
   if (!user) return <LoadingScreen />;
 
@@ -87,6 +87,13 @@ export default function WorkoutDashboard() {
 
   function handleLoggerUpdate(updatedWorkouts, isNewPR) {
     setDayWorkouts(updatedWorkouts);
+    setDates((previous) => {
+      if (!previous) return previous;
+      const hadWorkout = previous.includes(selectedDate);
+      if (updatedWorkouts.length && !hadWorkout) return [...previous, selectedDate].sort();
+      if (!updatedWorkouts.length && hadWorkout) return previous.filter((date) => date !== selectedDate);
+      return previous;
+    });
     refresh();
     if (isNewPR) {
       setPrFlash(loggerOpen.exerciseName);

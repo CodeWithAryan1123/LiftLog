@@ -363,7 +363,7 @@ export default function WorkoutLogger({
             weight: convertToKg(editWeight),
             reps: Number(editReps),
           };
-      const updated = await updateSet(selectedDate, exerciseName, index, updatedFields);
+      const updated = await updateSet(selectedDate, exerciseName, index, updatedFields, target);
       cancelEditingSet();
       onUpdate(updated, false);
     } catch (err) {
@@ -380,6 +380,7 @@ export default function WorkoutLogger({
     setError('');
     try {
       const targetSet = sets[index];
+      if (!targetSet) throw new Error('Set is no longer available. Reload the day and try again.');
       const willBeDrop = !targetSet.isDropSet;
       const updatedFields = {
         isDropSet: willBeDrop,
@@ -388,7 +389,7 @@ export default function WorkoutLogger({
       if (willBeDrop && (!targetSet.drops || targetSet.drops.length === 0)) {
         updatedFields.drops = [{ weight: targetSet.weight, reps: targetSet.reps }];
       }
-      const updated = await updateSet(selectedDate, exerciseName, index, updatedFields);
+      const updated = await updateSet(selectedDate, exerciseName, index, updatedFields, targetSet);
       onUpdate(updated, false);
     } catch (err) {
       console.error(err);
@@ -400,10 +401,12 @@ export default function WorkoutLogger({
 
   async function handleRemoveSet(index) {
     if (saving) return;
+    const target = sets[index];
+    if (!target) return;
     setSaving(true);
     setError('');
     try {
-      const updated = await removeSet(selectedDate, exerciseName, index);
+      const updated = await removeSet(selectedDate, exerciseName, index, target);
       onUpdate(updated, false);
     } catch (err) {
       console.error(err);
@@ -419,6 +422,7 @@ export default function WorkoutLogger({
     setError('');
     try {
       const target = sets[setIndex];
+      if (!target) throw new Error('Set is no longer available. Reload the day and try again.');
       const existingDrops =
         target.drops && target.drops.length > 0
           ? [...target.drops]
@@ -436,7 +440,7 @@ export default function WorkoutLogger({
         weight: maxWeight,
         reps: totalSetReps,
         drops: nextDrops,
-      });
+      }, target);
 
       setAddingDropToSetIndex(null);
       setInlineDropWeight('');
@@ -456,6 +460,7 @@ export default function WorkoutLogger({
     setError('');
     try {
       const target = sets[setIndex];
+      if (!target) throw new Error('Set is no longer available. Reload the day and try again.');
       if (!target.drops || target.drops.length <= 1) return;
       const nextDrops = target.drops.filter((_, i) => i !== dropIndex);
       const maxWeight = Math.max(...nextDrops.map((d) => d.weight));
@@ -465,7 +470,7 @@ export default function WorkoutLogger({
         weight: maxWeight,
         reps: totalSetReps,
         drops: nextDrops,
-      });
+      }, target);
       onUpdate(updated, false);
     } catch (err) {
       console.error(err);

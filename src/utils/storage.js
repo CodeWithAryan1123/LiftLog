@@ -114,28 +114,24 @@ export async function addSetToExercise(date, exerciseName, bodyPart, newSet) {
   });
 }
 
-export async function removeSet(date, exerciseName, setIndex) {
-  const current = await getWorkoutForDate(date);
-  const entry = current.find((exercise) => exercise.exercise === exerciseName);
-  if (!entry) return current;
+export async function removeSet(date, exerciseName, setIndex, expectedSet) {
+  if (!expectedSet) throw new Error('Set is no longer available. Reload the day and try again.');
   return mutateSet(date, {
     action: 'remove',
     exercise: exerciseName,
     setIndex,
-    expectedSet: entry.sets[setIndex],
+    expectedSet,
   });
 }
 
-export async function updateSet(date, exerciseName, setIndex, updatedFields) {
-  const current = await getWorkoutForDate(date);
-  const entry = current.find((exercise) => exercise.exercise === exerciseName);
-  if (!entry || !entry.sets[setIndex]) return current;
+export async function updateSet(date, exerciseName, setIndex, updatedFields, expectedSet) {
+  if (!expectedSet) throw new Error('Set is no longer available. Reload the day and try again.');
   return mutateSet(date, {
     action: 'update',
     exercise: exerciseName,
     setIndex,
-    expectedSet: entry.sets[setIndex],
-    set: { ...entry.sets[setIndex], ...updatedFields },
+    expectedSet,
+    set: { ...expectedSet, ...updatedFields },
   });
 }
 
