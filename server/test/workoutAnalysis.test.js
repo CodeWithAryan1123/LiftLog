@@ -50,9 +50,23 @@ test('sends authenticated provider request and parses grounded report', async ()
   assert.deepEqual(result, report);
   assert.equal(request.url, 'https://api.openai.com/v1/chat/completions');
   assert.equal(request.options.headers.Authorization, 'Bearer test-key');
+  assert.equal(JSON.parse(request.options.body).max_tokens, 500);
   const requestBody = JSON.parse(request.options.body);
   assert.equal(JSON.parse(requestBody.messages[1].content).history.totalWorkoutDays, 2);
   assert.doesNotMatch(requestBody.messages[1].content, /should-not-be-sent/);
+});
+
+test('aborts a stalled analysis provider request', async () => {
+  await assert.rejects(
+    () => generateWorkoutAnalysis(context, {
+      env: { OPENAI_API_KEY: 'test-key' },
+      timeoutMs: 5,
+      fetchImpl: (_url, { signal }) => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      }),
+    }),
+    (error) => error.code === 'AI_PROVIDER_ERROR' && /took too long/.test(error.message)
+  );
 });
 
 test('does not fabricate a result when credentials are missing', async () => {

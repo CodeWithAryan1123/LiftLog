@@ -178,7 +178,7 @@ router.get('/', async (req, res) => {
     const previous = calculateMetrics(previousRows);
     const periodDays = start
       ? Math.max(1, Math.floor((Date.now() - new Date(`${start}T00:00:00`).getTime()) / 86400000) + 1)
-      : currentRows.length > 1
+      : currentRows.length
         ? Math.max(1, Math.floor((new Date(`${currentRows.at(-1).date}T00:00:00`) - new Date(`${currentRows[0].date}T00:00:00`)) / 86400000) + 1)
         : 0;
     const workouts = current.workoutDates.size;

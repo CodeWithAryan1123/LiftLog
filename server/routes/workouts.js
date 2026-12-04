@@ -10,8 +10,8 @@ router.use(auth);
 router.get('/bootstrap', async (req, res) => {
   const { date, month } = req.query;
   if (
-    typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)
-    || typeof month !== 'string' || !/^\d{4}-\d{2}$/.test(month)
+    !isValidDate(date)
+    || typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)
   ) {
     return res.status(400).json({ error: 'Invalid bootstrap date or month.' });
   }
@@ -36,17 +36,15 @@ router.get('/bootstrap', async (req, res) => {
   }
 });
 
-// Validate date param format (YYYY-MM-DD)
-router.param('date', (req, res, next, date) => {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    return res.status(400).json({ error: 'Invalid date format. Expected YYYY-MM-DD.' });
-  }
+export function isValidDate(date) {
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
   const parsed = new Date(`${date}T00:00:00Z`);
-  if (
-    Number.isNaN(parsed.getTime())
-    || parsed.toISOString().slice(0, 10) !== date
-  ) {
-    return res.status(400).json({ error: 'Invalid calendar date.' });
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
+
+router.param('date', (req, res, next, date) => {
+  if (!isValidDate(date)) {
+    return res.status(400).json({ error: 'Invalid calendar date. Expected YYYY-MM-DD.' });
   }
   next();
 });
@@ -180,7 +178,7 @@ router.get('/dates', async (req, res) => {
 
     let result;
     if (month) {
-      if (!/^\d{4}-\d{2}$/.test(month)) {
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
         return res.status(400).json({ error: 'Invalid month format. Expected YYYY-MM.' });
       }
       const monthStart = `${month}-01`;
@@ -275,7 +273,7 @@ router.get('/prs', async (req, res) => {
 // Apply a set change to the latest day while holding one transaction lock.
 router.post('/:date/sets', async (req, res) => {
   const { operationId, action, exercise, bodyPart, set, setIndex, expectedSet } = req.body || {};
-  if (!/^[0-9a-f-]{36}$/i.test(operationId || '')
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(operationId || '')
     || !['add', 'update', 'remove'].includes(action)
     || typeof exercise !== 'string' || !exercise.trim()
     || (action !== 'add' && (!Number.isInteger(setIndex) || setIndex < 0))
@@ -360,110 +358,12 @@ router.get('/:date', async (req, res) => {
   }
 });
 
-// POST /api/workouts/:date
-// Save/update exercises for a date
-router.post('/:date', async (req, res) => {
-  try {
-    const { exercises, exercise, bodyPart, sets } = req.body;
-    const userId = req.userId;
-    const date = req.params.date;
-
-    let finalExercises;
-
-    if (Array.isArray(exercises)) {
-      const validationError = validateExercises(exercises);
-      if (validationError) {
-        return res.status(400).json({ error: validationError });
-      }
-      // Full replacement of the exercises array
-      if (exercises.length === 0) {
-        // Delete the workout row entirely
-        await query('DELETE FROM workouts WHERE user_id = $1 AND date = $2', [userId, date]);
-        return res.json([]);
-      }
-
-      const result = await query(
-        `INSERT INTO workouts (user_id, date, exercises)
-         VALUES ($1, $2, $3::jsonb)
-         ON CONFLICT (user_id, date) DO UPDATE
-           SET exercises = $3::jsonb, updated_at = NOW()
-         RETURNING exercises`,
-        [userId, date, JSON.stringify(exercises)]
-      );
-      finalExercises = result.rows[0].exercises;
-    } else if (exercise) {
-      if (Array.isArray(sets) && sets.length > 0) {
-        const validationError = validateExercises([{ exercise, bodyPart, sets }]);
-        if (validationError) {
-          return res.status(400).json({ error: validationError });
-        }
-        // Add or update a single exercise within the workout
-        // First, try to get existing workout
-        const existing = await query(
-          'SELECT exercises FROM workouts WHERE user_id = $1 AND date = $2',
-          [userId, date]
-        );
-
-        let updatedExercises;
-        if (existing.rows.length > 0) {
-          updatedExercises = existing.rows[0].exercises;
-          const idx = updatedExercises.findIndex((e) => e.exercise === exercise);
-          if (idx >= 0) {
-            updatedExercises[idx].sets = sets;
-            updatedExercises[idx].bodyPart = bodyPart;
-          } else {
-            updatedExercises.push({ exercise, bodyPart, sets });
-          }
-        } else {
-          updatedExercises = [{ exercise, bodyPart, sets }];
-        }
-
-        const result = await query(
-          `INSERT INTO workouts (user_id, date, exercises)
-           VALUES ($1, $2, $3::jsonb)
-           ON CONFLICT (user_id, date) DO UPDATE
-             SET exercises = $3::jsonb, updated_at = NOW()
-           RETURNING exercises`,
-          [userId, date, JSON.stringify(updatedExercises)]
-        );
-        finalExercises = result.rows[0].exercises;
-      } else {
-        // Remove a specific exercise from the workout
-        const existing = await query(
-          'SELECT exercises FROM workouts WHERE user_id = $1 AND date = $2',
-          [userId, date]
-        );
-
-        if (existing.rows.length === 0) {
-          return res.json([]);
-        }
-
-        const updatedExercises = existing.rows[0].exercises.filter(
-          (e) => e.exercise !== exercise
-        );
-
-        if (updatedExercises.length === 0) {
-          await query('DELETE FROM workouts WHERE user_id = $1 AND date = $2', [userId, date]);
-          return res.json([]);
-        }
-
-        const result = await query(
-          `UPDATE workouts SET exercises = $3::jsonb, updated_at = NOW()
-           WHERE user_id = $1 AND date = $2
-           RETURNING exercises`,
-          [userId, date, JSON.stringify(updatedExercises)]
-        );
-        finalExercises = result.rows[0].exercises;
-      }
-    } else {
-      return res.status(400).json({ error: 'Invalid request body' });
-    }
-
-    res.json(finalExercises);
-  } catch (err) {
-    console.error('POST /:date error:', err.message);
-    res.status(500).json({ error: 'Server error' });
-  }
+// Whole-day replacement is unsafe alongside atomic set mutations.
+router.post('/:date', (_req, res) => {
+  res.status(410).json({
+    error: 'This workout editor is outdated. Refresh the app and try again.',
+    code: 'WORKOUT_EDITOR_OUTDATED',
+  });
 });
 
 export default router;

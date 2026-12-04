@@ -72,11 +72,6 @@ export function getWorkoutBootstrap(date) {
   );
 }
 
-export function saveWorkoutForDate(date, exercises) {
-  invalidateWorkoutCache();
-  return fetchJson(`${WORKOUT_API}/${date}`, { method: 'POST', body: JSON.stringify({ exercises }) });
-}
-
 export function getWorkoutForDate(date) {
   return fetchJson(`${WORKOUT_API}/${date}`);
 }
@@ -146,9 +141,16 @@ export async function updateSet(date, exerciseName, setIndex, updatedFields) {
 
 function mutateSet(date, mutation) {
   invalidateWorkoutCache();
-  return fetchJson(`${WORKOUT_API}/${date}/sets`, {
+  const operationId = crypto.randomUUID();
+  const url = `${WORKOUT_API}/${date}/sets`;
+  const options = {
     method: 'POST',
-    body: JSON.stringify({ ...mutation, operationId: crypto.randomUUID() }),
+    body: JSON.stringify({ ...mutation, operationId }),
+  };
+  return fetchJson(url, options).catch((error) => {
+    // An unknown network outcome can be retried safely with the same ID.
+    if (error.status) throw error;
+    return fetchJson(url, options);
   });
 }
 

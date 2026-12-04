@@ -1,602 +1,494 @@
-# LiftLog engineering audit
+# LiftLog — complete project audit and prioritized improvement report
 
-3 December 2026 · Working tree at `091f137` · Decision document for the maintainer
+**Audit date:** 4 December 2026 (Asia/Calcutta)
+**Code snapshot:** commit `c05e199`
+**Scope:** repository source, manifests, lockfiles, configuration, SQL, tests, generated production bundle, and local CPU fixture. No application source, dependencies, database records, or deployment were changed for this audit.
 
 ## 1. Executive summary
 
-**Suitable for a supervised demo. Hold broader rollout.** A lifter can record sets and see history, yet an ordinary Edit click fails in the local draft branch of the code, two devices can overwrite one another, and identical training sessions can produce conflicting progress reports. Fix the write path and metric definitions before expanding coaching.
+**Verdict: useful deployed student project; improve reliability before wider production use.** LiftLog provides a coherent daily workout logger, drop sets, history, PRs, progress charts, and optional AI explanations. Recent changes already fixed the earlier broken Edit flow, some metric errors, and ordinary simultaneous set additions. The older audit of `091f137` is obsolete; this report replaces it.
 
-This report counts **12 distinct functional defects** (B01–B12). One was reproduced in the browser, one by executing both metric implementations, and ten follow directly from specific code paths. Risks, product choices and missing capabilities are tracked separately. Security severity counts are unevaluated. See §§10 and 26 for boundaries. The scorecard and effort totals appear in §§21 and 24.
+The main unresolved risks are a legacy whole-day write route that bypasses the new transaction, unfinished inputs that can be lost on fast close, insufficient automated coverage of the workout API, and an unmeasured production loading path. A returning user waits for session verification and then workout bootstrap; an idle free API host could amplify that wait. This is a hypothesis until production timing is captured.
+
+**Overall engineering score: 55/100** across thirteen evaluated dimensions; production performance is unscored because a live waterfall and API timings were unavailable. **Five code-confirmed functional defects/contract failures** are catalogued in section 17. **Security review counts: 0 critical, 1 high, 1 medium, 0 low** code-confirmed weaknesses; this is not a penetration-test clearance. The core improvement roadmap is roughly **134–234 developer hours** for one maintainer, including focused tests; choose tasks by priority, not as a requirement to implement everything.
+
+### Top ten actions
+
+1. Confirm which frontend build the public domain actually serves and compare it with the API release.
+2. Measure cold and warm navigation → auth → bootstrap → usable workout view.
+3. Retire or protect the old whole-day write API.
+4. Fix draft hydration and close-before-save loss.
+5. Add PostgreSQL concurrency and idempotent-retry regression tests.
+6. Give sets stable IDs/revisions and preserve operation IDs across retries.
+7. Validate real calendar dates and bound workout payloads.
+8. Move startup DDL to migrations and make database readiness observable.
+9. Verify PostgreSQL certificates in production and define session revocation.
+10. Add export/restore and then templates and fast set entry.
 
 ## 2. Current project overview
 
-One React single-page app talks to one Express API and one PostgreSQL database. The primary record is a **training day**. Starting, pausing and finishing separate sessions have no persisted meaning. A day with data counts immediately. Records, streaks and insights are calculated views.
+LiftLog is a React 19 single-page app built by Vite 8, with an Express 4 API and PostgreSQL through `pg`. It stores a workout as one row per **user and calendar date**; exercises, sets, and drop stages are nested JSONB. It does not persist a separate started/completed session, duration, rest interval, bodyweight record, or AI analysis. PRs and analytics are recomputed from workout data. AI generation is user-initiated and sends selected history and preferences to a configurable provider.
 
-The working tree includes unpublished draft and editing work in `server/db.js`, `server/routes/workouts.js`, `src/components/WorkoutLogger.{jsx,css}`, `src/utils/storage.js` and `server/test/workoutDraft.test.js`. Findings tagged **local** depend on those edits. Line numbers refer to this snapshot. Deployment parity remains unresolved from the prior release check.
+The project has separate frontend and backend npm manifests and lockfiles. The frontend is configured for Vercel, the API for Render, and the database is supplied through `DATABASE_URL`. Exact live hosting tier, database size, number of users, and active public deployment version were not verified here.
 
-## 3. Repository structure and evidence key
+## 3. Repository structure
 
-| Area | Responsibility |
-|---|---|
-| Root | Two npm manifests and locks across root/server, Vite and TS configuration, HTML, Vercel routing, Render blueprint and DEPLOYMENT.md |
-| src/main.jsx → App.jsx → WorkoutDashboard.jsx (D) | React root, optional idle telemetry, auth gate and tab/date state |
-| src/components/*.jsx and adjacent CSS | LoginPage, Calendar, StreakCard, BodyPartSelector, ExerciseList, WorkoutLogger (L), PRTracker, AnalyticsDashboard (A), WorkoutAnalysis (C) |
-| src/context/AuthContext.jsx, src/utils | Session lifecycle, API origin, storage.js (S) HTTP functions and streak.js calendar rules |
-| src/data/exercises.js, src/assets, public | Static exercise names and artwork. No image-heavy workout path |
-| server/index.js, middleware, db.js | Composition, request logging/timing, authentication, pool and startup DDL |
-| server/routes/*.js | auth, workouts (W), analytics (M), profile, ai-context (file aiContext), ai-analysis (file aiAnalysis) |
-| server/services/*.js | workoutContext (K), workoutAnalysis (G), workoutProfile validation and serialization |
-| server/test | Node tests for context, provider and local draft validation |
+| Location | Responsibility | Audit note |
+|---|---|---|
+| `src/main.jsx`, `src/App.jsx` | React root, auth gate, lazy dashboard | Optional Vercel telemetry loads at idle |
+| `src/WorkoutDashboard.jsx` | Selected date, tab, history, opening logger | Core UI orchestration and bootstrap request |
+| `src/components/*.jsx` and CSS | Login, calendar, exercise selection, logger, PRs, charts, coach | Logger is over 800 lines; analytics embeds coach |
+| `src/context/AuthContext.jsx` | Local token, cookie session restore, login/logout | Dual session transport |
+| `src/utils/storage.js`, `api.js`, `streak.js` | HTTP adapter, drafts, set mutations, streak | In-flight GET sharing; legacy day writer remains exported |
+| `server/index.js`, `middleware/*` | Express composition, CORS, auth, logs, timings | Health is process-only |
+| `server/routes/*` | Auth, workouts, profile, analytics, AI | SQL and HTTP handling mostly colocated |
+| `server/services/*` | AI context, analysis, profile validation | Context imports metrics from a route module |
+| `server/db.js` | Pool and startup schema DDL | Six tables, no versioned migrations |
+| `server/test/*` | Thirteen Node tests | No committed API/DB or browser suite |
+| `render.yaml`, `vercel.json`, `DEPLOYMENT.md` | Deployment setup | No CI workflow or restore runbook found |
 
-Letters in evidence references resolve to these exact files. For example L:568 is `src/components/WorkoutLogger.jsx` line 568. Other component names resolve under src/components, route names under server/routes.
+Generated `dist`, `node_modules`, and binary assets were excluded from source review; build output sizes were measured. There is no application router: the dashboard uses in-memory tab/date state, so refresh loses the selected view.
 
-## 4. Architecture diagrams
+## 4. System architecture diagrams
 
-### System
+### Overall system
 
 ```mermaid
 flowchart LR
-  Browser --> Vercel[Static Vite build]
-  Browser --> API[Express on Render]
-  API --> PG[(PostgreSQL)]
-  API --> Provider[Optional chat completions provider]
-  Browser --> Telemetry[Vercel analytics and speed insights]
+  Browser["Browser: React/Vite"] -->|HTTPS, cookie and bearer| API["Express API"]
+  API -->|parameterized SQL| DB[(PostgreSQL)]
+  API -->|optional analysis request| AI["AI provider"]
+  Browser -->|static assets| CDN["Vercel CDN"]
 ```
 
 ### Authentication
 
 ```mermaid
 sequenceDiagram
-  participant UI
-  participant Auth as Express auth
-  participant DB
-  UI->>Auth: Sign up or log in
-  Auth->>DB: Create or look up user
-  Auth-->>UI: User, signed token and cookie
-  UI->>Auth: Restore via GET /me
-  Auth->>DB: Read verified user's profile identity
-  alt Valid
-    Auth-->>UI: Display dashboard
-  else Invalid or deleted
-    Auth-->>UI: Return to login
-  else Temporary failure
-    UI->>UI: Preserve session and offer retry
-  end
+  participant U as User
+  participant C as React/AuthContext
+  participant A as Express/auth
+  participant D as PostgreSQL
+  U->>C: Sign up or log in
+  C->>A: POST credentials
+  A->>D: Select user / verify bcrypt hash
+  A-->>C: Signed 30-day JWT + HttpOnly cookie
+  C->>C: Also store bearer token locally
+  C->>A: GET /api/auth/me on restore
+  A->>A: Verify JWT
+  A->>D: Read user by decoded ID
+  A-->>C: User or error
 ```
 
-### Creating a workout
+### Workout creation and update
 
 ```mermaid
 sequenceDiagram
-  participant L as Logger
-  participant S as storage.js
-  participant W as Workouts API
-  participant DB
-  L->>S: Add set for exercise and local date
-  S->>W: GET day
-  W->>DB: Read exercises
-  W-->>S: Array
-  S->>S: Append in memory
-  S->>W: POST replacement array
-  W->>DB: Upsert day or delete empty day
-  W-->>L: Updated array via storage
-  L->>L: Notify dashboard and refresh records
+  participant U as User
+  participant C as WorkoutLogger/storage
+  participant W as POST /workouts/:date/sets
+  participant D as PostgreSQL
+  U->>C: Enter set and save
+  C->>W: action, set, operationId
+  W->>D: BEGIN + day advisory lock
+  W->>D: Check operationId; read current day
+  W->>W: Apply and validate set
+  W->>D: Upsert day and operation result; COMMIT
+  W-->>C: Authoritative exercises array
+  C->>C: Refresh day, dates, and PR view
 ```
 
 ### Frontend communication
 
 ```mermaid
 flowchart TD
-  App --> AuthContext
-  App --> Dashboard
-  Dashboard --> Calendar
-  Dashboard --> Logger
-  Dashboard --> Records
-  Dashboard --> Analytics
-  Analytics --> Coach
-  Logger & Records & Analytics & Coach & Dashboard --> Storage
-  Storage --> Express
-  AuthContext --> Express
-  Express --> Routers --> Pool
+  App["App/AuthProvider"] -->|GET /auth/me| Session["Session gate"]
+  Session --> Dashboard["WorkoutDashboard"]
+  Dashboard -->|GET /workouts/bootstrap| History["Day + all dates"]
+  Dashboard --> Logger["Lazy WorkoutLogger"]
+  Dashboard --> PR["Lazy PRTracker"]
+  Dashboard --> Analytics["Lazy AnalyticsDashboard"]
+  Logger -->|GET/PUT/DELETE drafts| API["Express"]
+  Logger -->|POST set mutation| API
+  PR -->|GET /workouts/prs| API
+  Analytics -->|GET /analytics and /ai-context| API
 ```
 
-### Current entities
+### Database entities as implemented
 
 ```mermaid
 erDiagram
-  USERS ||--o{ WORKOUTS : logs
-  USERS ||--o| WORKOUT_PROFILES : configures
-  USERS ||--o{ WORKOUT_DRAFTS : resumes
-  USERS {
-    uuid id PK
-    varchar email UK
-    varchar name
-    varchar password
-  }
-  WORKOUTS {
-    uuid id PK
-    uuid user_id FK
-    date date
-    jsonb exercises
-  }
-  WORKOUT_PROFILES {
-    uuid user_id PK,FK
-    varchar primary_goal
-    int training_days_per_week
-  }
-  WORKOUT_DRAFTS {
-    uuid user_id PK,FK
-    date date PK
-    varchar exercise_name PK
-    jsonb draft
-  }
+  users ||--o{ workouts : owns
+  users ||--o| workout_profiles : has
+  users ||--o{ workout_drafts : saves
+  users ||--o{ workout_mutations : records
+  users { uuid id PK
+          string email UK
+          string password_hash }
+  workouts { uuid id PK
+             uuid user_id FK
+             date date
+             jsonb exercises }
+  workout_profiles { uuid user_id PK,FK
+                     int training_days_per_week
+                     text_array training_goals }
+  workout_drafts { uuid user_id FK
+                   date date
+                   string exercise_name
+                   jsonb draft }
+  workout_mutations { uuid user_id FK
+                      uuid operation_id PK
+                      jsonb result }
 ```
 
-### Insights
+Exercise, set, and drop stage are JSON objects, **not** separate database tables; PR and AI output have no stored entity.
+
+### AI insight generation
 
 ```mermaid
 flowchart LR
-  Idle[Open Analytics] --> Read[GET ai-context]
-  Click[Generate] --> Generate[POST ai-analysis]
-  Read & Generate --> Context[History and optional profile]
-  Context --> Metrics[Normalize and aggregate]
-  Metrics --> Charts
-  Metrics --> Gate{Generation requested and history present}
-  Gate -->|Yes| Prompt[Selected JSON fields]
-  Prompt --> Model --> Parser --> Coach
-  Gate -->|No history on generation| Error[422]
+  Click["Generate click"] --> Route["POST /api/ai-analysis"]
+  Route --> Context["getWorkoutContext"]
+  Context --> Workouts[(Owner-scoped workouts)]
+  Context --> Profile[(Optional profile)]
+  Context --> Metrics["Deterministic metrics"]
+  Metrics --> Prompt["Selected context + system prompt"]
+  Prompt --> Provider["AI provider"]
+  Provider --> Parser["JSON shape check"]
+  Parser --> UI["Analysis plus context"]
 ```
 
-## 5. Technology stack
+## 5. Technology stack and architecture judgment
 
-React 19 hooks and native fetch suit the small view graph. Vite 8 splits the runtime and feature modules. Plain CSS tokens reduce component dependencies. Node ESM, Express 4, pg 8 and parameterized SQL make query behavior visible. bcryptjs, jsonwebtoken, cors and express-rate-limit cover specific middleware needs. AI uses fetch directly. Native fetch and node:test require a compatible Node runtime. Pin the tested runtime across build and host. Versions here describe repository manifests, not current registry releases.
+The stack is appropriately small. React local state plus one auth context is sufficient; adding Redux, Redis, a queue, or microservices now would create more operations work than value. Parameterized PostgreSQL queries and one deployable API suit the current scale. JSONB makes the daily form easy to persist, but forces full-row writes and repeated JSON expansion for PRs and analytics. Normalize sets only after the data contract and representative query timings justify it.
 
-This is a conventional small modular monolith. Direct SQL in routes is manageable for simple reads. Cross-layer imports and repeated calculations weaken that separation as workflows grow. Keep one deployable API.
+The current separation is acceptable for a student full-stack project, with two coupling problems to address incrementally: route handlers contain persistence and domain changes together (`server/routes/workouts.js:276-466`), and `server/services/workoutContext.js:1` imports calculation helpers from a route file. Move shared metrics into a pure service module and move write rules into tested domain functions. Avoid a repository-wide TypeScript rewrite; enable `checkJs`/JSDoc on critical modules or migrate the mutation contract first.
 
 ## 6. Existing feature inventory
 
-| Capability | Evidence and status |
-|---|---|
-| Registration, sign-in, restore, logout | LoginPage:5–112, AuthContext, auth:40–132. Implemented. Fixture login exercised |
-| Calendar, historic logging, streak | D:30–98, Calendar:10–78, streak.js. Local dates, Sundays skipped, prior training day grace. No configurable schedule |
-| Exercise selection | Seven hardcoded muscle groups, static list and logged counts in BodyPartSelector and ExerciseList:4–55 |
-| Add/remove sets, stages and weights | L:184–438, S:103–132, W:289–390. Normal and staged paths exist. Editing fails locally |
-| Unfinished inputs | Local L:67–130 and W:125–169. Debounced server drafts, incomplete restoration |
-| Personal records | W:211–271 and PRTracker:5–54. Derived highest stage weight with reps tie-break |
-| History and progress | Calendar drill-down, weekly/monthly/all summaries, daily bars, muscle rankings and eight exercises by volume, M:142–227 |
-| Coach | C:68–223, K:160–216, G:80–133. Deterministic charts and optional generated text. Live quality unknown |
-| Training preferences | Profile GET/PUT exists. No profile form or matching API wrapper in S |
+| Capability | Status and evidence | Limit |
+|---|---|---|
+| Sign up, login, restore, logout | Implemented; `server/routes/auth.js:40-132`, `AuthContext.jsx` | Logout does not revoke bearer JWT |
+| Calendar and historic date selection | Implemented; `Calendar.jsx:10-84` | No URL deep link; view month starts at today |
+| Exercise catalog and muscle selection | Implemented; `src/data/exercises.js`, `BodyPartSelector.jsx` | Fixed catalog, no user-defined exercise |
+| Normal, drop, edit, remove sets | Implemented; `WorkoutLogger.jsx:190-442` | No stable set ID; draft edge cases |
+| Drafts across refresh | Server-backed; `workouts.js:128-175` | Last unsaved keystroke can be lost |
+| PRs | Derived from stages; `workouts.js:214-273` | Ranking has no deterministic date tie-break |
+| Streak | Implemented; `streak.js` | Assumes Sunday rest, no user schedule |
+| Analytics | Weekly, monthly, all time; `analytics.js:146-234` | Partial windows/timezone semantics |
+| AI coach | Context and optional generated summary; `aiContext.js`, `aiAnalysis.js` | Provider quality, latency, cost unmeasured |
+| Training profile | GET/PUT backend; `profile.js` | No normal frontend editor |
+| Export/import, templates, offline sync, rest timer | Not implemented | Feature candidates, not bugs |
 
 ## 7. Frontend audit
 
-- **Navigation and state.** App selects login, retry or a lazy dashboard. D uses local tabs without URL history, so refresh loses the selected day/tab. Optional query parameters would support shared navigation within an account. Context for identity and local state for forms suffice. No global store needed.
-- **Loading.** D fetches in parallel with session restoration and gates display on user. A cancelled effect ignores stale responses, but network work continues. Date changes keep previous counts until replacement and failures can display “No exercises logged” beside an error. Bind data to date, separate unavailable from empty, and provide retry. Lazy logger has a null fallback. Show immediate opening feedback.
-- **State ownership.** L spans more than 800 lines across requests, conversions, edits and rendering. Extract a controlled stage editor, set row and draft hook. Keep pending, dirty and acknowledged versions explicit. Guard late saves against a changed date. L:47–65 refetches every PR whenever the day array changes. D:88–94 starts toast timers without cancelling earlier timers. Rapid PRs can shorten feedback. Clear on replacement/unmount. No measured memory leak.
-- **Data lifetime.** S:17–65 shares identical outstanding authenticated GETs. D caches date history until the next eligible load after 60 seconds or a save. This is demand-driven. StreakCard memoizes by dates and can miss midnight in a long-open tab. Refresh local day on focus/rollover. Calendar initializes to today when remounted even if another month is selected. Derive initial view from selectedDate.
-- **Validation and errors.** Login has labels, required fields and a submitting guard. Standardize numeric form errors, stage completeness, pending saves and recovery after a failed write. React error boundaries around lazy panels would offer recovery from chunk failures after releases. Auth startup already handles temporary failures and a 30-second timeout.
-- **Reuse.** Share number/date presentation across A, C and PRTracker. Generate body-part buttons from a single catalog. Remove unused getWorkoutDates client wrapper after checking callers, preserving the public route. Avoid blanket memoization. Profile first.
+`App.jsx:6-24` lazy-loads the dashboard and gates it on authenticated identity. `WorkoutDashboard.jsx:12-14` lazy-loads logger, PRs, and analytics. These are useful, already implemented optimizations. The biggest initial user delay is more likely network sequencing: `AuthContext.jsx:56-83` performs `/auth/me`, then the mounted dashboard calls `/workouts/bootstrap` (`WorkoutDashboard.jsx:47-84`). The UI has retry on temporary session failure. It currently waits up to 30 seconds before that path reports failure.
 
-## 8. Backend audit and API inventory
+`WorkoutLogger.jsx` mixes fetching PRs, draft hydration, debounced writes, units, normal/drop edits, errors, and a long JSX tree. Split into a draft hook, pure unit/validation helpers, and set/stage editor components after writing behavior tests. `WorkoutLogger.jsx:47-65` refetches all PRs when `dayWorkouts` identity changes. Editing or deleting a set also fetches the day first (`storage.js:117-145`), adding a round trip. Stable IDs and a revision returned by bootstrap would let one conditional edit request replace this.
 
-All paths below include /api. Y means Express auth middleware. Dated paths use YYYY-MM-DD, month uses YYYY-MM. User means id/name/email. Day means an exercise array with bodyPart, exercise and sets. Most successes are 200. Errors usually carry error, sometimes code. Mounts are in server/index.js:38–48.
+The draft GET can resolve after typing and overwrite newer local input (`WorkoutLogger.jsx:67-96`). The save timer is cleared on close (`:98-132`). The client queues draft requests within one tab (`storage.js:98-110`), but there is no cross-tab/device version or “Saved” acknowledgement. Make hydration explicit, persist on close with a reliable strategy, and show pending/error status. Avoid assuming `sendBeacon` can perform an authenticated JSON PUT without design changes.
 
-| Method and path | Auth | Inputs | Purpose and response | Evidence, issue and next change |
+`Calendar.jsx:32-50` now uses keyboard-operable buttons and pressed state, fixing the earlier issue. Remaining UX work: restore the viewed month from selectedDate, give date loading/error/empty states distinct presentations, make lazy chunk failures recoverable, and ensure modal focus trapping/return focus (source review only; no current screen-reader test). Local state is enough for tabs, though URL state would make refresh and back/forward predictable. No measured React render hot spot was found; use Profiler before adding broad memoization.
+
+## 8. Backend audit and complete API inventory
+
+All routes below are mounted at `/api` in `server/index.js:38-43`. `Y` means server-side JWT middleware, not only a React gate. Responses are JSON; most errors have `error` and some have `code`. Dates are expected as `YYYY-MM-DD`, months as `YYYY-MM`.
+
+| Method/path | Auth | Input | Success shape/purpose | Issue or improvement |
 |---|---|---|---|---|
-| GET /api/health | No | none | Liveness, status ok | index:46. Add separate readiness |
-| POST /api/auth/signup | No | name,email,password | Create, 201 user/token and cookie | auth:40. Map unique conflict consistently |
-| POST /api/auth/login | No | email,password | Sign in, user/token and cookie | auth:82. Share input schema |
-| POST /api/auth/logout | No | none | Clear cookie, success | auth:116. Document device scope |
-| GET /api/auth/me | Y | none | Current user | auth:122. Use stable missing-account code |
-| GET /api/workouts/bootstrap | Y | date,month | Day as workout, monthDates, allDates | W:10. Validate real calendar, bound history eventually |
-| GET /api/workouts/dates | Y | optional month | Ordered date strings | W:174. Add explicit span |
-| GET /api/workouts/prs | Y | none | Exercise map to weight,reps,bodyPart,date | W:211. Stable tie order and single-exercise option |
-| GET /api/workouts/:date | Y | date | Day or [] | W:274. Include revision via header |
-| POST /api/workouts/:date | Y | exercises array or exercise,bodyPart,sets | Replace day or change exercise, returns day. Empty day removes row | W:289. Separate explicit mutations and conflict checks |
-| GET /api/workouts/drafts/:date/:exerciseName | Y | path | Local draft or null | W:125. Include unit/version |
-| PUT same draft path | Y | draft object | Local upsert, returns draft | W:139. Order writes |
-| DELETE same draft path | Y | path | Local clear, success | W:159. Match acknowledged revision |
-| GET /api/analytics | Y | range week/month/all, default month | summary,progress,daily,muscleGroups,exercises | M:142. Correct windows and expose dates |
-| GET /api/profile | Y | none | Sparse preferences or null | profile:20. Add UI |
-| PUT /api/profile | Y | primaryGoal,experienceLevel,preferredWorkoutSplit,trainingDaysPerWeek,trainingGoals | Replace preferences, sparse result | profile:35. Explain omission clears values |
-| GET /api/ai-context | Y | none | Versioned context with history, profile, metrics and progression | aiContext:9. Bound series |
-| POST /api/ai-analysis | Y | none | analysis,context,history | aiAnalysis:13. Avoid full context echo and bound generation |
+| GET `/health` | N | None | `{status,release}` | Add DB readiness and dynamic build ID |
+| POST `/auth/signup` | N | name,email,password | 201 `{token,user}` + cookie | Schema/type validation; duplicate race mapping |
+| POST `/auth/login` | N | email,password | `{token,user}` + cookie | Rate budget 100/15min; session policy |
+| POST `/auth/logout` | N | None | `{success}` | Cookie clear only; bearer remains valid |
+| GET `/auth/me` | Y | None | `{id,name,email}` | Include stable auth error codes |
+| GET `/workouts/bootstrap` | Y | date,month query | `{workout,monthDates,allDates}` | All dates transfer; real date not checked |
+| GET `/workouts/drafts/:date/:exerciseName` | Y | path | draft or null | Add version/updatedAt |
+| PUT same draft path | Y | `{draft}` | saved draft | Cross-device last-writer-wins |
+| DELETE same draft path | Y | path | `{success}` | Conditional delete on version |
+| GET `/workouts/dates` | Y | optional month | date array | Limit/span pagination for growth |
+| GET `/workouts/prs` | Y | None | exercise-name keyed PR map | Full JSON expansion; deterministic tie |
+| POST `/workouts/:date/sets` | Y | action,exercise,set/index,expectedSet,operationId | updated day array | No stable set ID; client retry ID not preserved |
+| GET `/workouts/:date` | Y | date | day array | Return revision alongside data |
+| POST `/workouts/:date` | Y | whole exercises or one exercise | replacement day | Legacy lost-update path; protect/retire |
+| GET `/analytics` | Y | range week/month/all | summary,progress,daily,muscles,exercises | Partial periods and growing scan |
+| GET `/profile` | Y | None | sparse profile or null | UI missing |
+| PUT `/profile` | Y | goal,level,split,days,goals | sparse profile | Omitted fields clear values; document PATCH semantics |
+| GET `/ai-context` | Y | None | history, metrics, progression, profile | Large history response possible |
+| POST `/ai-analysis` | Y | None | analysis, context, history | Bound duration/cost and output |
 
-Express applies CORS, JSON parsing, request and timing middleware, then routers. Route-local try/catch duplicates status mapping. Generic middleware returns 500 even for parser errors. Profile matches message text to classify validation. Use typed domain errors, a common async adapter, request IDs and stable codes with appropriate 400/404/409/413/422 semantics. Keep existing fields during rollout. No URI versioning or cursor pagination. Introduce additive changes first, version only incompatible contracts. The existing single-exercise path also reads before replacing JSON. A transaction around the final write alone cannot protect a stale client snapshot.
+`server/index.js:24-35` configures credentialed CORS, JSON parsing, logs, and timing. Route handlers use repeated try/catch. Generic error middleware returns 500 for parser errors (`index.js:51-54`). Profile maps validation by checking message text (`profile.js:57-65`); use typed validation errors. Introduce stable error codes, request IDs, and 400/409/413/422 distinctions without breaking current clients. No API versioning or pagination is currently needed for the small day lookup; add bounded history reads as data grows.
 
-## 9. PostgreSQL review
+## 9. PostgreSQL audit
 
-DDL lives in server/db.js:initDb. Users have UUID identity, unique normalized email in application writes and required identity fields. Workouts reference users with cascading deletion, a unique (user_id,date), required JSONB default [] and timestamps. Profiles share the owner key with optional preferences and a goals array. Local drafts use a composite key independent of workout existence. Account removal cascades across these children. Exercise names, sets and stage order live inside JSON. Historical PRs and generated reports have no independent table.
+`server/db.js:44-100` defines five tables. `users` has UUID PK and unique email. `workouts` has FK to users with cascade and unique `(user_id,date)`, which supports the principal day read. `workout_profiles` is one-to-one. Drafts have a composite owner/date/exercise key; mutation IDs are unique per owner. No dedicated exercise/set/PR/AI tables exist.
 
-- JSONB makes one-day retrieval simple. Database constraints do not enforce shape, unique exercise identity, integral reps or stage consistency. Add schema validation before storage, a JSON array check, profile days 1–7 and explicit revision. Preserve legacy rows through read normalization, backfill only after counts and backups. Audit duplicate names before merging. No live duplicate or orphan counts were collected.
-- PostgreSQL already indexes the unique pair. idx_workouts_user_date duplicates that shape. The owner-only index may overlap its prefix and the date-only index may help other jobs. Inspect actual plans, usage and constraint ownership before removing anything. No missing index is demonstrated for day lookups. A generic JSON index will not remove the stage expansion and ranking in W:211. If normalized, index exercise history by owner, exercise and descending day.
-- Dates are calendar DATE values. TIMESTAMPTZ records events. Use one user calendar boundary for metrics and UTC for event instants. updated_at defaults only initialize values. Existing writes often set it explicitly. Check unused metadata consumers before pruning.
-- Pool maximum 10 per process, 30 s idle, 10 s connect timeout (db.js:10–18). Set replicas × pool limit below the database allowance with admin headroom. Track queue wait separately from query time. No row-by-row SQL loop evident in core reads. K:197 runs two independent queries serially. Large scans and JSON transfer are the main scaling candidates.
-- Thousands of registered users may fit one service and managed PostgreSQL with bounded reads, conflict-safe writes, indexed dates and measured concurrency. Capacity depends on simultaneous sessions and history sizes. Establish plans and latency under representative load before partitioning.
+The extra `idx_workouts_user_date` duplicates the unique-pair index's key order; the owner-only index may also overlap its prefix. Do not remove either without `pg_stat_user_indexes` and `EXPLAIN ANALYZE` on real workloads. A generic JSONB GIN index will not automatically make “best set by exercise” cheap because the query expands each nested stage (`workouts.js:214-273`). A normalized set table or materialized summary is an option after measuring five-year histories. One pool has max 10 connections, 30-second idle, 10-second connect timeout (`db.js:10-18`); budget total connections across replicas.
 
-## 10. Authentication, privacy and defensive controls
+Current domain integrity is mostly in JavaScript. There are no database CHECKs for `jsonb_typeof(exercises) = 'array'`, positive integral reps, profile training days, or draft size. The older full replacement API can write duplicate exercise names (`workouts.js:54-93,365-466`), while set edits use `find` on the first name. A migration should add revisions/IDs and backfill carefully after backup and duplicate analysis. `workout_mutations` stores a full result JSON on every set change without created time or retention (`db.js:90-96`); add a bounded deduplication window before it grows indefinitely.
 
-**Control inventory only. Critical, High, Medium and Low vulnerability counts are all unevaluated.** This review does not establish exploitability, cross-account isolation under adversarial requests, dependency advisory status or OWASP compliance.
+Startup executes schema DDL on every boot (`db.js:44-103`), increasing startup work and making releases harder to review. Use numbered, forward-only migrations and backup/restore rehearsal. DATE is suitable for workout calendar days; TIMESTAMPTZ is suitable for events. Define a user training timezone before computing weekly boundaries. Account deletion at database level cascades, but there is no user-facing deletion flow or demonstrated backup retention policy.
 
-| Control | Observed implementation | Operational requirement |
-|---|---|---|
-| Identity | auth:7–38,40–112 uses bcrypt cost 10, six-character minimum, signed 30-day JWT, HTTP-only cookie with production Secure and SameSite=None. Client also stores a bearer value | Define one documented session lifecycle including expiration, device logout, recovery and revocation. Review password policy and managed identity options |
-| Server ownership | middleware/auth.js verifies identity and assigns req.userId. W:8,20–25,125–165,211–254,274–386 bind owner in reads, writes and deletes. Profile, metrics and K:197 also use server identity | Maintain explicit owner scope in every repository method. Require independent assurance of tenant separation before general release |
-| Browser boundary | index:19–33 uses configured credentialed origins. AuthContext and S use credentials. React renders text fields. No refresh route in inventory | Document origin, cookie, request integrity, output encoding and browser header policies with the hosting owner |
-| Operations | Login/signup limiter configured for 100 per 15 minutes. G reads provider settings on server. Ignore rules exclude environment files. Logging and timing middleware have different formats | Define account recovery, rate budgets, retention, redacted route templates, managed secrets, TLS trust and dependency maintenance |
-| Privacy | Profile and training history feed optional generation. No account deletion/export UI in inventory | Explain provider processing, offer export/deletion, define backup retention and obtain user choice |
+**Scalable path:** retain one API and PostgreSQL, bound response sizes, create stable set IDs/revisions, use the existing owner/date index, benchmark PR/analytics queries, then add summaries or normalization only if measured p95/DB load warrants it. Thousands of registered users are plausible with this approach, but concurrency and history sizes determine real capacity; this audit did not load-test production.
 
-The ordinary workout contract selects by date and exercise within the authenticated owner. The client supplies no target account ID in that contract. Backend enforcement is visible independently of the React gate. Whether someone can cross accounts by manipulating requests remains **unverified**. Independent assurance should cover access control, cryptography, injection, design, configuration, component provenance, authentication, integrity, monitoring and external requests, including XSS, CSRF, SQL handling and privacy. No secret contents are reproduced.
+## 10. Security and privacy audit
+
+Backend ownership checks are visible: authenticated workout, profile, analytics, and AI routes use `req.userId` derived from a verified JWT (`middleware/auth.js:21-37`). Queries bind that owner with parameters. The public API does not accept an arbitrary user ID for workout reads or mutations. This is a positive design choice, but an adversarial two-account authorization test has not been executed. No SQL string interpolation of user input was found in reviewed queries. React text rendering reduces ordinary HTML injection risk; there is no dedicated CSP/security-header policy in the Express app.
+
+| Severity | Finding | Evidence | Impact and repair |
+|---|---|---|---|
+| High, confirmed configuration weakness | Production DB TLS disables certificate verification | `server/db.js:17` | An attacker able to intercept DB traffic may impersonate the endpoint. Configure trusted CA/hostname validation and test staging connectivity. |
+| Medium, confirmed session weakness | Logout clears the cookie but cannot revoke a 30-day bearer JWT kept in localStorage | `auth.js:10-29,116-120`; `AuthContext.jsx:14-25` | A copied token remains valid until expiry. Choose one transport; use short-lived access tokens plus rotation/revocation or server-side sessions. |
+
+Other risks, **not counted as confirmed vulnerabilities**: credentialed cross-origin cookies use `SameSite=None` in production, so review CSRF for any cookie-authenticated state change; localStorage broadens token exposure if an XSS occurs; auth rate limiting is 100 attempts/15 minutes per IP and may be weak for a public login; production logger prints `req.originalUrl` and draft paths include exercise names (`middleware/logging.js:4-6`); no security-header middleware appears in `index.js`. Keep provider keys server-side (currently true), rotate secrets through hosting, and define account deletion/export and AI data notice. No secret value is reproduced here. An offline npm audit returned zero **cached** advisories in both manifests; it is not a current online vulnerability scan.
 
 ## 11. Fitness calculations and data integrity
 
-**Worked drop example.** A 40 kg × 6 stage and a 30 kg × 4 stage count as one set, ten reps and 360 kg·reps. M:45–72 sums each stage correctly. The parent carries 40 and 10 for display. Multiplying parent values would incorrectly yield 400. W:211 ranks stages by weight then reps. Removing a winning set changes the next query's winner because records are computed live. Add a final deterministic date tie-break and define whether the first or most recent tied record wins.
+A drop set of 40 kg × 6 plus 30 kg × 4 is **one set, ten reps, 360 kg·reps**. `analytics.js:46-72` sums stages rather than multiplying the parent aggregate. PR SQL chooses the greatest stage weight and then reps (`workouts.js:214-263`). The recently repaired progression path takes the best estimate per exercise per day (`analytics.js:96-119`); the old audit's first-set/last-set inconsistency is fixed. An estimate of 1RM is a formula, not a measured PR; label it accordingly.
 
-**Progress experiment.** Two identical days each contained 60 × 5 followed by 30 × 5. Both total 450 per day. The Epley-style estimate is weight for one rep, otherwise weight × (1 + reps/30). The first set estimates 70 and the last 35. M:100–115 compares those endpoints, producing −50%. K:64–123 compares each day's best and returns 0%. Use per-session bests, require two comparable dates and label the actual window. A:136–144 currently labels within-window change as prior-period change. Avoid false precision for sparse data and high-rep estimates.
+Unresolved edge cases: all-time frequency returns zero for exactly one workout row because `periodDays` is set to zero (`analytics.js:186-204`); current partial week/month is compared with a whole prior period; server-local week boundaries can differ from a user's date; a fixed Sunday-rest streak (`streak.js`) may not match planned training days. Zero external load is useful for bodyweight work but yields zero weighted volume; show reps and training days alongside volume. Edits/deletes recompute PRs on next query, which is correct in principle. No completion/session duration state exists, so do not infer adherence or recovery.
 
-**Dates and frequency.** M:8–40 starts weeks Monday in server time. A user near midnight can see another date in D. Current partial periods are compared to full previous periods and elapsed milliseconds can cross daylight-saving changes. Use explicit inclusive local dates and equal elapsed windows, stating how shorter months are handled. K measures first-to-last span, ignoring inactivity after the last workout. Streak skips Sundays regardless of goal. Explain these different denominators.
+`validateExercises` now rejects nonpositive or fractional reps (`workouts.js:54-93`), fixing a prior SQL cast problem. It still accepts empty-string weight as numeric zero and lacks count/length bounds. It does not prevent duplicate exercise names in full-day replacements. The client filters incomplete drop stages when saving (`WorkoutLogger.jsx:190-197`), so partially entered stages may disappear without explanation. Stable IDs and one canonical validation schema are more valuable than adding more charts.
 
-**Entry rules.** Zero external weight is meaningful for bodyweight work but volume then reads zero. Show reps separately. Negative weights and nonpositive reps are rejected on normal validated writes. Integer reps, duplicate names, empty numeric strings and contradictory stage flags need a canonical schema. L filters incomplete stages and can silently omit partially entered work. Confirm intent before dropping data. Keep kg internally, convert only for display and preserve full precision through unrelated edits. An empty day array deletes the day. Define completion and planned dates before adding duration, rest or adherence claims.
+## 12. AI integration audit
 
-**Potential failures, separate from the counted defects**
+`server/services/workoutContext.js` loads owner-scoped workouts and optional profile, calculates history/progression, and passes selected fields through `analysisInput` (`workoutAnalysis.js:12-45`). Name and email are not selected for the provider input. Training dates, exercise names, goals, and recent workout data still leave the app on Generate; the UI should disclose this. The provider is configurable through server environment variables; the API key is not embedded in browser code.
 
-| Risk | Evidence and consequence | Mitigation |
-|---|---|---|
-| Lost writes and duplicate retries | S:103–132 reads, mutates by array position and replaces a day. Two devices can both read revision N and the last write wins. A retry after a lost response may append twice | Stable IDs, expected revision, atomic mutation, idempotency key and conflict UI |
-| Stale draft write | L:67–130 loads asynchronously, debounces 500 ms, cancels timers on unmount and fires deletion independently of writes. A late read can replace typing or a late write can restore submitted input | Track dirty fields, serialize saves, flush before close, reconcile versions and acknowledge deletion |
-| Stale notifications | L:47–65,184–257 treats unknown PR like no PR. D:88 receives callbacks after network waits | Return authoritative PR outcome with save, guard by date and avoid success claims while pending |
-| Invalid timeline | W:10 checks shape while W:40 checks actual calendars. Impossible dates can reach SQL. Repeated exercise names confuse React keys and first-match editing | Central date validator, canonical exercise IDs, explicit 400 |
-| Ambiguous failure | S:17 reads JSON before trying text from the same body. D can show empty and error together | Read body once and support a focused retry without losing input |
+The prompt asks the model to use only supplied metrics, avoid medical advice, and produce structured JSON. `parseAnalysis` verifies JSON shape and suggestion count but does not enforce its stated word limits or confirm factual grounding (`workoutAnalysis.js:49-87`). The provider fetch has no explicit abort timeout, token cap, or per-user generation quota (`:111-166`). Network errors can become generic 500; known provider 429/invalid responses receive named codes (`aiAnalysis.js:29-48`). One logged day qualifies, though that is too little for confident progression advice. No live recommendation quality evaluation was performed.
 
-## 12. AI integration
+Calculate volume, PRs, frequency, plateau candidates, and comparison windows deterministically. Use AI only to explain those metrics in plain language and flag uncertainty. Add sample-size thresholds, evidence references in output, bounded input, output validation, a per-user cooldown/budget, timeout, and cache by workout/profile revision. Avoid recovery or injury recommendations until relevant user data and safety review exist.
 
-G:4–45 defaults to an OpenAI-compatible chat completions endpoint and gpt-4o-mini, configurable on the server. G:80–133 uses temperature 0.2 and JSON object mode. K queries training days and an optional profile, normalizes valid stages, sorts, calculates muscle distribution and builds performances. G selects history, analytics, progression and permitted profile fields. Direct account name and email are outside that selection. Dates, exercise labels, preferences and detailed recent training still leave the service when generation is requested. Disclose that scope before generation.
+## 13. UI/UX audit
 
-**Personalization is real but limited.** Metrics reflect the individual history. The profile endpoint can carry goals, experience, split and planned days, but the normal UI cannot collect them. One valid day qualifies. Recovery, pain, fatigue, sleep and effort are unknown. Generated accuracy, real latency, provider retention and spend are unmeasured. The prompt discourages medical advice and invented facts. Text validation cannot establish truth or suitability.
+The interface has clear login, day selection, exercise choice, set entry, PR, and progress paths. Calendar date cells use buttons; the logger supports normal and multi-stage sets and weight-unit conversion. Existing CSS is component-scoped by convention. The static hero asset is only about 13 kB. Dark presentation is built in, but no independent contrast audit was done. This review is based on source plus the previous local fixture inspection; a full current browser/mobile/screen-reader run was not performed because the real API/database was unavailable.
 
-| Decision | Recommended implementation |
-|---|---|
-| Calculate locally | Volume, dates, PRs, equal-window consistency, comparable-session trends, plateau flags with sample counts and weekly totals. Use deterministic fixtures |
-| Let AI explain | Summarize validated changes in plain language, cite exercise/date evidence, state uncertainty and offer optional next steps. Suppress unsupported recovery or loading conclusions |
-| Bound input | K:166 limits recent workouts to 12, while K:78–123 retains every performance. Send aggregates and a bounded comparison sample. Treat user labels as data. Omit redundant raw history and unnecessary free text |
-| Validate output | G:32–74 asks for string fields and also an array. Specify one schema, required nonblank fields, lengths, 2–3 suggestions and evidence references. Reject unsupported figures and offer a deterministic summary |
-| Control latency and cost | Add abort deadline, per-user generation allowance, output cap, usage counters and caching keyed by owner, history/profile revision, prompt and model. Deduplicate concurrent requests. Retry transient failures only within a small budget and respect provider backoff |
-| Handle failure | aiAnalysis:13–48 maps insufficient history 422, missing configuration 503, provider throttling 429 and named upstream failures 502. Normalize parser/network failures, retain charts and show retry guidance |
+Highest-value UX refinements: preserve draft state visibly, show “Saving/Saved/Retry” for set and draft changes, retain selected date/month/tab on refresh, offer one-tap repeat last set, keep numeric keypad and large touch targets in the gym, trap focus in the logger modal, and use an accessible chart data table or textual summary. The workout page should distinguish no data from a network error. A profile editor would unlock already-supported goal fields. Avoid adding dense premium-style charts before logging becomes fast and reliable.
 
-There is no persisted insight table or observed live quality benchmark. Start with a short, human-reviewed fixture set covering sparse, flat, improving and mixed histories. Require every numeric statement to match a supplied metric.
+## 14. Performance audit
 
-## 13. UI and UX
+**Measured locally:** production build passes; largest JS output is React vendor 189,765 bytes raw / 59,665 gzip bytes. A synthetic `calculateMetrics` run over 1,040 workout days and 24,960 sets had 12.22 ms median and 25.84 ms p95 across 30 runs on this laptop. This is CPU-only, not page speed. The build reported 205 ms on a warm rerun; build time does not equal navigation time.
 
-**Rendered local inspection.** Used the existing built UI with a loopback fixture service. The login form exposed named email/password controls. Login opened the dashboard, seven muscle buttons, a calendar and one sample exercise. The day summary read “1 exercises” and “1 sets”. Calendar days appeared as generic elements. The logger exposed an unnamed close control, weight/reps inputs and Edit. Edit produced a ReferenceError. This was a DOM/accessibility inspection. Visual design, registration, Records, Analytics and narrow-screen behavior below are source-based.
+**Code-path findings:** returning-user startup serializes `/auth/me` and `/workouts/bootstrap` (`AuthContext.jsx:56-83`; `WorkoutDashboard.jsx:47-84`). Bootstrap returns every workout date and filters month in JS (`workouts.js:10-36`), so its payload grows with history. Edits/removes make a GET then a POST (`storage.js:117-145`). PRs expand all JSON sets; analytics loads all rows in its selected span. AI context loads all workouts, and provider latency is uncontrolled. History refreshes after set mutations. These are candidates for measured optimization; no query plan or live p95 was available.
 
-- Login doubles as landing. Keep the short form. Add recovery and a one-sentence first-workout guide after signup. Explain the first choice with a direct action to select a muscle group.
-- D and App.css:350 onward stack the layout and allow horizontal navigation. On phones, prioritize today's next exercise, offer a collapsible calendar, and keep the save action visible above the keyboard. Test 320, 390 and 768 px, landscape, zoom and long exercise names. Check for clipped actions in L CSS overflow regions.
-- The dark palette, cyan emphasis, Inter fallback and shared radii/spacing in src/index.css form a coherent base. Strengthen muted labels, check contrast and visible focus, respect reduced motion and avoid conveying selection solely through color. A second theme has lower value than readable controls.
-- Replace date divs with buttons named by full date and workout status. Announce selected day, tab and range. Give L a named dialog, focus containment, Escape, focus return and explicit input labels. Show saved/pending/failed states and undo for removal.
-- PRTracker groups records and elevates three heaviest absolute loads. Different lifts have different scales. Emphasize recent improvements and link to the relevant day. On history, retain month and date across tabs.
-- A shows useful empty states and range controls. Rename “Training frequency” over the volume chart, show years across years, remove artificial bars for zero, label all-time coach scope, and offer chart data as text. C:126 selects the longest series. Let the lifter select another exercise.
-
-## 14. Performance
-
-| Path | Evidence | Recommended measurement and change |
-|---|---|---|
-| First paint | In-memory Vite build produced 45 modules. Entry JS ~8.2k characters, shared React ~190k, dashboard ~15.5k, logger ~12.8k, analytics ~17k. Optional font loads asynchronously. Telemetry waits for idle in main.jsx | Measure compressed transfers and mobile LCP/INP on actual domain. Keep feature splitting. Inspect font cost before self-hosting. Starter artwork has no observed critical import |
-| Return visit | App and D overlap identity and bootstrap once dashboard loads. W:20 uses one statement with a day lookup and ordered dates. It sends all dates and a redundant month subset for compatibility | Measure cold and warm auth/bootstrap separately with browser timing and server_ready/database_init/db_query. Verify public asset identity first |
-| Save | S:103 and D:88 trigger read, replacement, bootstrap refresh and potentially repeated PR reads. Draft calls add traffic | Return changed day, record result and calendar delta. Invalidate affected queries and count requests per normal/drop save |
-| Charts | A:95–110 computes a full maximum for every day, quadratic work. M:85–118 repeatedly expands stages. C loads full context even before generation | Compute maximum once, normalize stages once, aggregate long periods by week and request detailed histories on demand |
-| Data growth | W:211 expands all stages. K:197 loads history and profile sequentially. Generation recomputes and echoes context. Maps, JSON and chart nodes grow with history | Compare query plans, response bytes, heap and p50/p95 on synthetic 30/365/2,000-day histories. Consider incremental daily summaries after profiling |
-| Pool and startup | index.js waits for DDL. db.js logs slow query elapsed time including pool delay | Move DDL to release migrations. Compare idle startup, pool wait and query execution before changing hosting |
-
-No reliable live response-time, CPU, memory or throughput benchmark is available. **Defer Redis and job queues.** Start with bounded queries, response reuse and one API process. Consider shared caching only if repeated expensive reads persist across replicas. Queue generation only if measured duration, retry or durability requirements justify asynchronous status and worker operations.
+If the API uses a **Render Free** instance, Render states it sleeps after 15 idle minutes and may take about a minute to restart ([Free services](https://render.com/docs/free), [FAQ](https://render.com/docs/faq)). The actual service plan was not verified. Measure 3–5 genuine cold loads and 20 warm loads on the public site, separating navigation, JS, auth, bootstrap, DB initialization, and query time. Set a usable-dashboard target from that baseline. An always-on tier is justified only if cold start dominates and the cost is acceptable. No Redis or background queue is needed for the current ordinary workout path.
 
 ## 15. Testing and QA
 
-All **13** working-tree Node tests passed. Five provider/input tests, six context/profile tests and two local draft validator tests cover selected transformations and mocked provider/database behavior. The committed release alone had 11 in the preceding run. No measured coverage percentage. No committed browser, component, real DB integration or multi-device suite found. Build success missed B01.
+`npm.cmd test --prefix server` passed **13/13**. `node --test --experimental-test-coverage server/test/*.test.js` also passed 13/13 and reported **57.84% aggregate line coverage**, but only **16.63% for `server/routes/workouts.js`**. The tests cover AI parsing/context, profile validation, and draft validation. They do not form a committed DB/API/auth/browser suite. `npm.cmd run build` passed, executing `tsc` and Vite, but `tsconfig.json` allows JS without `checkJs`, so it is not a comprehensive JavaScript type check. No lint/test script exists at the root and no ESLint/Prettier config or CI workflow was found.
 
-| Priority | Regression fixture | Required result |
-|---|---|---|
-| P0 | Edit normal and staged historical sets, cancel and reopen | Persist only confirmed values and update records |
-| P0 | Two clients change the same day, then replay an acknowledged operation | Preserve both changes or show a recoverable conflict, one effect per operation |
-| P0 | Enter pounds, clear, close quickly, reopen and simulate late draft response | No unit drift, lost typing or resurrected draft |
-| P0 | Toggle stages, remove final set, fractional reps, duplicate exercises | Canonical stages, valid integer reps and correct calendar removal |
-| P1 | Identical sessions, equal-weight PR, removed PR, zero load | Agreement across day, records, charts and context |
-| P1 | Midnight, Sunday, leap day, short prior month, future date and empty history | Explicit boundaries and unavailable comparisons |
-| P1 | Signup, login, retry after timeout, expiry, logout and account switching | Predictable state transitions and scoped data lifecycle |
-| P1 | Provider unavailable, invalid JSON, blank fields, throttle and no history | Stable codes and usable local charts |
-| P2 | Keyboard-only logger, mobile viewport, back navigation and lazy chunk failure | Reachable controls, recoverable errors and retained selection |
+Prioritized tests:
 
-Keep node:test for pure logic. Add Supertest with disposable PostgreSQL for route contracts after approval. Use Vitest and React Testing Library for controlled forms and timers, Playwright for a short real-browser journey. Track critical workflow pass rates before setting a coverage target. Obtain separate independent security assurance.
+1. Transactional two-device add, stale edit/delete 409, and lost-response retry with the same operation ID.
+2. Legacy whole-day route cannot overwrite a newer set.
+3. Draft type → close within 500 ms → reopen, slow draft GET during typing, failed save, and cross-device conflict.
+4. Two accounts cannot read/update/delete each other's dates, drafts, profile, PRs, or analytics.
+5. Valid/invalid dates, duplicate exercises, zero/negative/fractional reps, drop-stage totals, and full payload bounds.
+6. Auth signup/login/logout/expired token/temporary DB failure; AI timeout, malformed output, and per-user budget.
+7. Browser smoke: login, log/edit/remove a set, calendar keyboard use, mobile viewport, and post-release public-domain check.
 
-## 16. Operations and readiness
+Use Node test plus a disposable PostgreSQL database for server integration; add a small Playwright suite for actual UI behavior. Tools are choices, not a call to install a large testing stack without purpose. Add a CI gate for build, focused tests, dependency check, and post-deploy smoke.
 
-- **Environment.** Vite uses VITE_API_URL or localhost:5000 in development and relative URLs in production. Vite also defines a proxy. Ensure deployed origin configuration agrees with Express FRONTEND_URLS. Document supported Node version, database configuration, signing configuration and optional provider settings using placeholder values. Keep server-only configuration out of browser builds.
-- **Delivery.** vercel.json rewrites SPA paths and caches hashed assets immutably. render.yaml starts server from server/, auto-deploys and checks /api/health. Root postinstall installs server dependencies too. Both lockfiles exist. Prefer reproducible clean installs per service. No tracked CI workflow, container configuration, README, environment template or migration chain found. Docker is optional for reproducible local PostgreSQL.
-- **Release evidence.** On 2 December GitHub reported successful Vercel production deployment for 091f137. The public homepage then served the older login/dashboard bundle. API health returned 200. That check proves process availability only. Verify domain mapping, build root, commit and public asset fingerprints in both hosts. No fresh production changes or parity claim in this audit.
-- **Reliability.** server/index.js:51 onward handles termination but closes the pool before stopping HTTP intake. Mark unready, stop accepting traffic, drain with deadline, then close the pool. Keep cheap liveness and separate bounded DB readiness. Check managed HTTPS termination, proxy configuration and hostname redirects in hosting settings.
-- **Observability.** Compare DEPLOYMENT.md with middleware/logging.js and performance.js. Actual paths may include dates/exercise names and development logs include body fields. Adopt route templates, correlation IDs, latency distributions, retention limits and failure alerts. Browser speed telemetry complements server errors.
-- **Recovery.** Backup schedules, restore capability and provider settings remain unknown. Set an acceptable loss window and recovery time. Take managed backups, rehearse restore into isolation, compare row counts and representative totals, then document cutover and rollback. Use additive migrations compatible with the previous API. Keep the last known-good web and API builds available.
-- **Student deployment.** Retain static hosting, one Node service and managed PostgreSQL near the API. Use a preview environment with synthetic data. Add spending limits and a manual release gate. Scale vertically or add replicas only after measuring demand and budgeting connections. Introduce a worker or shared cache only on demonstrated need.
+## 16. DevOps and production readiness
 
-## 17. Confirmed defects and evidence
+`render.yaml` starts the server and uses `/api/health`. `vercel.json` rewrites SPA routes and caches hashed assets. `DEPLOYMENT.md` lists environment variables and timing diagnostics, but has a stale root-path example and implies cookie-only auth although localStorage bearer is also used. No Docker files, CI workflow, README setup, env example, migration tool, backup/restore rehearsal, or incident runbook were found. These are gaps, not reasons to add Docker immediately.
 
-Severity here describes functional impact. Hours are rough standalone repair estimates already represented in §24. B01–03 are local. B04 was reproduced by calculation. B05–12 are source-confirmed deterministic behaviors under the stated conditions.
+The health route always returns `ok` without checking PostgreSQL (`server/index.js:46-48`). Startup runs DDL before listening (`index.js:83-98`; `db.js:44-103`). Separate liveness from readiness, move DDL to versioned migrations, emit a build SHA from frontend and backend, and verify the actual public alias after promotion. Vercel provides [deployment checks](https://vercel.com/docs/deployment-checks); the project does not currently use them. Previous work observed a newer API marker and older public frontend alias, but this audit could not reverify the alias, so deployment mismatch is **unconfirmed today**.
 
-| ID | Issue | Category | Severity | File Location | Recommended Fix | Effort | Impact |
-|---|---|---|---|---|---|---|---|
-| B01 | Edit invokes out-of-scope handlers nested in handleAddSet. Browser raised startEditingSet is not defined | Local editor | High | L:265–341,517,568 | Move editor into component scope and test Edit/Save/Cancel | 3–5 h | Restores editing |
-| B02 | Draft stores entered numbers without unit. Reopen initializes kg even for pounds | Local units | High | L:33,67–128,147–181 | Store canonical kg or tagged input and migrate legacy ambiguity with confirmation | 4–6 h | Prevents wrong load |
-| B03 | Clearing all inputs returns before deleting a previously saved draft | Local persistence | Medium | L:97–111 | Clear acknowledged draft on transition to empty | 2–4 h | Prevents old values returning |
-| B04 | Identical sessions can show −50% progression and 0% in coach | Metrics | High | M:105–115,214–224, K:64–123 | Share per-day best comparison and label endpoints | 4–6 h | Consistent progression |
-| B05 | Converting drop to normal retains stages used by analytics and PR despite normal flag | Set model | High | L:343–355, M:45, W:211 | Define explicit conversion with user choice and remove stale stages | 4–7 h | Consistent display and history |
-| B06 | All-time frequency always returns 0 even with multiple workouts | Metrics | Medium | M:173–199, A:68–75 | Use an explicit span or null and render unavailable | 2–3 h | Accurate frequency |
-| B07 | Future logged dates enter current week/month totals without an upper bound | Metrics | Medium | Calendar:47–61, M:149–179 | Cap actuals at user today and distinguish planned dates | 3–5 h | Correct counts |
-| B08 | Equal-weight higher-rep normal set wins database ranking but misses PR toast | Records | Medium | L:244–257, W:242–247 | Use authoritative weight/reps comparison | 2–4 h | Consistent feedback |
-| B09 | Positive fractional reps pass write validation while PR SQL casts text to integer | Data contract | High | W:54–91,211–227 | Require positive integers in every path and reconcile legacy rows | 4–7 h | Avoid broken records retrieval |
-| B10 | Dates are clickable generic divs without keyboard activation | Accessibility | Medium | Calendar:30–44 | Native buttons with full names and selected state | 2–4 h | Keyboard date selection |
-| B11 | Invalid model content throws uncoded parser errors and reaches generic 500 instead of mapped 502 | Provider contract | Medium | G:46–74, aiAnalysis:37–46 | Normalize malformed upstream replies | 2–3 h | Actionable recovery |
-| B12 | Zero volume draws a positive 3% bar | Visualization | Low | A:99–110 | Draw zero width for zero and keep numeric label | 1 h | Honest chart |
+Affordable deployment: keep Vercel static frontend, one Express service, and managed PostgreSQL. Prefer a stable API service if measured cold starts breach the user target. Use managed TLS/secrets, automated DB backups with a restore exercise, and application error reporting. Scale one layer at a time using observed latency, pool wait, and database plans.
 
-Security vulnerability totals by severity are unavailable. Missing assurance cannot be interpreted as zero findings. Other observations are risks, design limitations or polish and are excluded from the count.
+## 17. Confirmed defects, security weaknesses, and main findings
 
-## 18. Missing capabilities and feature choices
+“Confirmed” here means an executable code path or deterministic calculation is present at this commit; only the test and synthetic results above were run in this audit. Live frequency, severity, and exploitability may differ. D01–D05 are the **five functional defects/contract failures**; V01–V02 are security weaknesses counted separately. Other rows are risks or missing controls.
 
-Estimates include basic tests for one familiar developer. F1 is included in the core roadmap. F2–F7 are optional additions. The existing calendar, streak, muscle distribution, exercise catalog and estimated maximum already provide foundations.
+| ID | Issue | Category | Severity | File location | Recommended fix | Effort | Impact |
+|---|---|---|---|---|---|---:|---|
+| D01 | Legacy whole-day POST can overwrite a concurrent set mutation without revision/lock | Data integrity | High | `server/routes/workouts.js:365-466` | Retire or require expected revision under same lock | 8–14 h | Prevent lost workouts |
+| D02 | Draft debounce is cancelled on fast logger close; slow GET can overwrite typing | Data integrity/UX | High | `WorkoutLogger.jsx:67-132` | Explicit hydration, flush/acknowledge, version drafts | 10–18 h | Preserve unfinished input |
+| D03 | Bootstrap checks date pattern but not real calendar date; invalid date reaches DB error path | API | Medium | `workouts.js:10-36,40-51` | Reuse real date validator before query | 2–4 h | Predictable 400 instead of 500 |
+| D04 | Full-day validation permits duplicate exercise names while edits select first match | Data contract | Medium | `workouts.js:54-93,304-307,365-466` | Reject duplicates; later use stable exercise IDs | 4–8 h | Unambiguous edits and analytics |
+| D05 | All-time frequency is zero for one workout day | Fitness metric | Low | `analytics.js:186-204` | Define one-day denominator and test it | 2–3 h | Honest first-session view |
+| V01 | DB certificate validation disabled in production | Security | High | `server/db.js:17` | Trusted CA/hostname verification | 3–6 h | Authenticated DB TLS |
+| V02 | Logout cannot invalidate previously issued 30-day bearer token | Security | Medium | `auth.js:10-29,116-120` | Shorter sessions/refresh rotation or server sessions | 16–28 h | Better account recovery |
+| R01 | No live cold/warm loading trace; serial auth + bootstrap | Performance risk | High | `AuthContext.jsx:56-83`; `WorkoutDashboard.jsx:47-84` | Time public path, then optimize cause | 5–8 h | Faster usable dashboard |
+| R02 | Bootstrap returns all history dates | Scale risk | Medium | `workouts.js:10-36` | Month-window query plus summaries | 8–14 h | Bounded payload |
+| R03 | Client creates new operation ID per request and has no same-ID retry | Reliability risk | Medium | `storage.js:147-153` | Persist ID for retry and reconcile | 16–28 h with stable IDs | Exactly-once visible save |
+| R04 | Workout route has 16.63% line coverage | QA gap | High | `server/test/*` | DB/API and browser regression suites | 12–20 h | Safe changes |
+| R05 | Mutation results stored indefinitely | Database risk | Medium | `db.js:90-96` | Timestamp, compact result, retention | 4–8 h | Bounded table growth |
+| R06 | Startup DDL and process-only health | Operations gap | Medium | `db.js:44-103`; `index.js:46-48` | Migrations, readiness | 12–20 h | More reliable deploys |
+| R07 | AI request has no timeout, output cap, or user budget | Cost/latency risk | Medium | `workoutAnalysis.js:111-166` | Abort, cap, quota/cache | 10–18 h | Predictable AI feature |
+| R08 | Partial period/timezone comparison can mislead | Metric risk | Medium | `analytics.js:8-40,186-211` | User timezone and equal elapsed windows | 8–14 h | Trustworthy progress |
+| R09 | Workout/draft sizes insufficiently bounded | Resource risk | Medium | `workouts.js:54-125` | Canonical schema and count/length limits | 8–14 h | Stable DB/analysis cost |
+| R10 | Public release parity not automated | Release risk | High | `index.js:46-48`; deployment config | Build SHA + public smoke | 4–8 h | Know what users receive |
 
-| ID and tier | User purpose | Data change | Backend | Frontend | Difficulty and hours |
-|---|---|---|---|---|---|
-| F1 Must Have | Portable history for backup and trust | None | Stream owner-scoped JSON with version and stages | Download and explain units | Medium 6–10 |
-| F2 Should Have | Repeat routines without copying completed work | Template and ordered exercise targets | Save/list/apply template to a plan | Start from prior day and confirm | Medium 14–22 |
-| F3 Should Have | Rest timer for hands-free pacing | Optional local preference | None | Store end instant, resume after background, optional sound | Easy 4–7 |
-| F4 Should Have | Explain progress weekly and spot plateaus | Optional goal/timezone fields | Deterministic matched weeks and minimum comparable sessions | Show baselines, sample counts and trend | Medium 12–20 |
-| F5 Nice to Have | RPE or reps in reserve gives effort context | Optional validated per-set effort | Include only comparable values | Optional compact input and trend | Medium 8–14 |
-| F6 Future Scope | Offline gym logging during poor reception | Operation IDs, revisions and local pending queue | Idempotent sync with conflicts | Opt-in device storage, pending indicator, PWA shell and logout cleanup | Hard 32–55 |
-| F7 Future Scope | Exercise substitutions and weekly plan suggestions | Stable exercise IDs, equipment metadata, plan versions | Filter eligible alternatives deterministically, optional explanation | Review and accept suggestions | Hard 24–40 |
+Old audit items B01–B05 and B08–B12 were repaired in commits `1b5538c` and `c05e199`; the earlier report's 12-defect tally must not be carried forward. A browser click and a disposable-DB concurrency check were run during those releases, but they are not a committed regression suite.
 
-Defer bodyweight charts, supersets, videos, sharing and notifications pending evidence of demand and consent needs. Collect reliable completion, effort and preference data before recovery or deload suggestions. The first profile editor reuses existing fields in task U2.
+## 18. Missing features and worthwhile additions
 
-## 19. Code quality and proposed examples
+Effort is one developer's rough hours including focused verification. Each row states data, backend, and frontend scope. Existing calendar, PR, streak, muscle distribution, and estimated 1RM are **not** listed as missing.
 
-Consistent named handlers, ESM modules, CSS variables and injected provider fetch make parts easy to follow. L's indentation hides a real scope defect. S mixes transport, account access and domain edits. K imports a route to get pure functions. Move those functions below both consumers and make the HTTP layer translate typed errors. This applies single responsibility and dependency inversion without introducing a framework.
+| Tier / ID | Purpose and user benefit | Data / backend / frontend approach | Difficulty / effort |
+|---|---|---|---|
+| Must F1 — export/restore | Gives ownership and backup of training history | Versioned owner-scoped JSON/CSV; validate import and preview duplicates; download/import UI | Medium, 12–20 h |
+| Should F2 — templates/duplicate day | Reuse routine without repeated exercise selection | Template table with ordered exercises; list/apply endpoints; edit-before-save UI | Medium, 16–26 h |
+| Should F3 — repeat last set and rest timer | Faster in-gym logging and pacing | No server table for first timer; local end timestamp; repeat prior validated set | Easy, 6–12 h |
+| Should F4 — profile editor | Unlock existing goal/experience fields for useful context | Existing profile table/API; frontend form and validation | Easy, 5–9 h |
+| Should F5 — weekly report | Explain progress with transparent data | User timezone/goal optional; deterministic matched weeks; summary UI | Medium, 12–20 h |
+| Nice F6 — RPE/RIR and notes | Add effort/context missing from weight and reps | Optional per-set fields and validation; compact edit UI; avoid mixing unknowns into old trends | Medium, 10–18 h |
+| Future F7 — offline/PWA sync | Allow logging with weak gym connection | Operation queue, stable IDs/revisions, conflict rules, local encrypted/clearable storage, PWA shell | Hard, 35–60 h |
+| Future F8 — substitutions/plans | Help adapt a routine | Canonical exercise IDs/equipment metadata; deterministic eligible choices; review UI, optional AI wording | Hard, 25–45 h |
 
-**Example A · shared comparison** after grouping by date, sorting ascending and choosing the highest valid estimate per day. Render null as insufficient history.
+Defer sharing, videos, notifications, and recovery/deload recommendations until demand, privacy, and relevant input data justify them. AI is not necessary to calculate deterministic progress.
 
-```js
-function progressionPercent(dailyBests) {
-  if (dailyBests.length < 2) return null;
-  const first = dailyBests[0];
-  const latest = dailyBests.at(-1);
-  if (!(first > 0) || !Number.isFinite(latest)) return null;
-  return ((latest - first) / first) * 100;
+## 19. Code-quality improvements and examples
+
+The root scripts have build but no lint. `tsconfig.json` enables `allowJs` yet not `checkJs`, so it will not reliably catch undefined JS identifiers. `WorkoutLogger.jsx` should be decomposed after behavior tests, not rewritten in one step. `storage.js` has unused exported `saveWorkoutForDate` and `getWorkoutDates` wrappers in the current client search; verify external callers before removal. Share numeric/date/weight conversion helpers across logger, analytics, and coach. Use typed validation errors instead of message-substring checks in `profile.js`.
+
+**Example conditional mutation contract** (proposed, not implemented):
+
+```json
+{
+  "operationId": "stable-uuid-kept-for-retry",
+  "action": "update",
+  "exerciseId": "stable-exercise-uuid",
+  "setId": "stable-set-uuid",
+  "expectedRevision": 17,
+  "set": { "weightKg": 80, "reps": 8 }
 }
 ```
 
-**Example B · revision-checked replacement** for an existing day. Add revision through a planned migration. Return a conflict on stale version. Handle initial insert with unique-conflict handling and version deletes too. Retain a tombstone or generation ID across delete/recreate. Associate retries with an operation ID in the same transaction.
-
-```sql
-UPDATE workouts
-SET exercises = $1::jsonb, revision = revision + 1, updated_at = NOW()
-WHERE user_id = $2 AND date = $3 AND revision = $4
-RETURNING exercises, revision;
-```
-
-**Example C · linear chart preparation** in A before mapping rows.
-
-```js
-const maximum = daily.reduce((best, day) => Math.max(best, day.volume), 0);
-const widthFor = volume => maximum > 0 ? 100 * volume / maximum : 0;
-```
-
-Adopt ESLint with undefined-name, unused-import and hooks checks, plus consistent formatting on touched files. Centralize range constants, 12-workout context limit, top-eight display limit and numeric formatting with names and product rationale. Rename generic storage.js to describe HTTP access once imports can migrate. Verify references before retiring starter SVGs, unused CSS or wrappers. No unused dependency is established by a full dependency graph. The two lockfiles reflect separate packages. Keep them synchronized with manifests.
-
-tsconfig.json includes src with allowJs and no checkJs. A successful tsc run provides limited JS assurance and excludes server. Start with JSDoc plus checked JS or small TypeScript modules for Set, DropStage, DayRevision, profile and provider results. Use runtime validation at network boundaries. Convert complex hooks incrementally once contracts settle. A full rewrite has low near-term payoff.
+Under one transaction, lock the owner's day, check/replay operation ID, reject a mismatched revision with 409, validate the new set, write revision 18, and return the new day/revision. A compact idempotency record can expire after a stated retry window. This avoids array-position ambiguity and redundant pre-edit GETs while preserving the current React UI.
 
 ## 20. Recommended architecture
 
-Keep deployment boundaries. Introduce modules only when extracting a tested responsibility.
+Keep the modular monolith and the current deployment split. Move pure date, set, unit, PR, and metric rules into `server/domain` or `server/services` and call them from thin routes. Add a shared request/response contract where useful. Keep SQL in a small persistence layer for the workout mutation; there is no need for generic ORM adoption. Use one migration folder, one integration fixture database, and one deploy check.
+
+Optional folder direction:
 
 ```text
-src/
-  app/                 session gate, navigation, error boundaries
-  features/workouts/   logger, draft hook, calendar, domain conversions
-  features/progress/   records, charts, coach panels
-  api/                 HTTP transport, resource clients and contracts
-server/
-  routes/              HTTP mapping and validation
-  services/            mutation rules, metrics, provider adapter
-  repositories/        parameterized reads and transactional writes
-  migrations/          ordered, reviewed schema changes
-  test/                fixtures and integration contracts
+src/features/workouts/{components,hooks,api}
+src/features/analytics/{components,format}
+src/context/AuthContext.jsx
+server/domain/{workout,metrics,dates}.js
+server/repositories/{workouts,drafts}.js
+server/routes/{auth,workouts,analytics,profile,aiAnalysis}.js
+server/migrations/
+server/test/{unit,integration}/
+e2e/
 ```
 
-**Incremental schema.** First retain JSONB, add revision and stable IDs inside arrays, persist draft units and validate canonical stages. Only normalize when measured history reads, multi-session support or conflict complexity justify it. Preserve original date, exercise label and stage order when backfilling. Compare old/new totals and PRs per day, switch reads gradually, retain rollback compatibility.
+Use this structure only while touching the relevant files. Do not spend a release merely moving folders.
 
-```mermaid
-erDiagram
-  USER ||--o{ SESSION : owns
-  USER ||--o| PROFILE : configures
-  USER ||--o{ DRAFT : saves
-  USER ||--o{ MUTATION : deduplicates
-  SESSION ||--o{ ENTRY : contains
-  EXERCISE ||--o{ ENTRY : identifies
-  ENTRY ||--o{ LOGGED_SET : orders
-  LOGGED_SET ||--|{ STAGE : records
-```
+## 21. Project scorecard
 
-Use UUIDs for mutable entities, unique owner/operation ID for mutations and unique parent/position for ordered children. Store session local date, timezone, optional started/completed timestamps and revision. Preserve one session/day uniqueness until multiple sessions are a deliberate feature. Store kg as bounded decimal and positive integer reps per stage. A normal set has one stage. Keep PRs derived until measurements justify a rebuildable summary.
-
-## 21. Scorecard
-
-Equal weight across evaluated categories. 1–3 indicates little evidence or coverage, 4–6 working foundations with substantial gaps, 7–8 credible implementation with clear limitations, 9–10 sustained verification and operations. These are engineering judgments. Security is excluded from the denominator. **71/130 = 54.6%, rounded to 55/100.**
+Scores reflect source evidence, passing local checks, and missing assurance. For each dimension, 1–3 means little working coverage, 4–6 a working foundation with important gaps, 7–8 credible implementation with known limits, and 9–10 repeatable production evidence. Equal-weight evaluated dimensions total **71/130 = 54.6%, rounded to 55/100**. Performance is N/E because production loading/DB timings were unavailable; the local bundle and CPU measurements do not rate user experience. Scores are judgment, not a standardized benchmark.
 
 | Dimension | /10 | Basis |
 |---|---:|---|
-| Architecture | 7 | Clear deploy boundaries, reverse service-to-route import |
-| Frontend | 6 | Lazy views and recovery gate, broken local editor |
-| Backend | 6 | Clear mounts and pooling, inconsistent errors and stale writes |
-| Database | 6 | Owner/date uniqueness and cascades, few domain constraints |
-| Security | N/E | Control inventory only |
-| Performance | 6 | Parallel startup and splitting, repeated history reads and quadratic chart |
-| Scalability | 5 | Indexed day access, unbounded histories and whole-day writes |
-| UI/UX | 6 | Focused navigation, keyboard and feedback gaps |
-| AI | 6 | Grounded inputs and mocked tests, conflicting metrics and unbounded history |
-| Code quality | 5 | Useful helpers, large logger, limited static checking |
-| Testing | 3 | 13 narrow tests, central user journeys uncovered |
-| Documentation | 4 | Deployment notes, missing setup, domain rules and recovery guide |
-| Production readiness | 4 | Health and timings exist, restore, revision parity and write integrity unresolved |
-| Portfolio | 7 | Substantial end-to-end domain work with concrete trade-offs |
+| Architecture | 7 | Clear frontend/API/DB boundaries; some route/service coupling |
+| Frontend | 7 | Lazy views and session retry; large logger and draft state gaps |
+| Backend | 6 | Authenticated owner-scoped routes and atomic set path; legacy write route |
+| Database | 6 | PK/FK/owner-date uniqueness; JSON constraints and migrations missing |
+| Security | 5 | Parameterized owner-scoped queries; TLS trust/session revocation weaknesses |
+| Performance | N/E | Build and CPU fixture measured; live p95/cold startup unknown |
+| Scalability | 5 | Indexed day reads; unbounded date/PR/context scans |
+| UI/UX | 6 | Clear core journey; draft feedback, modal/mobile assurance gaps |
+| AI integration | 6 | Structured context and parser; no timeout/quota/quality evaluation |
+| Code quality | 5 | Useful modules; large component, minimal static checking/lint |
+| Testing | 3 | 13 passing tests; central write route 16.63% line coverage |
+| Documentation | 4 | Deployment guide exists; no complete setup/restore guide |
+| Production readiness | 4 | Deploy config/timing logs; readiness, migrations, CI, parity gaps |
+| Portfolio value | 7 | Real full-stack domain trade-offs and deployed story if accurately explained |
 
-## 22. Interview preparation
+## 22. Interview preparation — 25 project-specific questions with answers
 
-For product engineering interviews, demonstrate one logged drop set from form to SQL to chart. Explain the data model trade-off and the conflicting metric fixture. A reproducible failure, corrected contract and regression test would strengthen the project more than another dashboard.
-
-1. **What defines a workout?** A unique owner/date row. Two visits on one day merge in the current model.
-2. **Why JSONB?** It preserves nested order and makes day reads simple. Fine-grained writes and historical aggregation require more work.
-3. **Where does rendering begin?** main.jsx mounts StrictMode and App. AuthProvider controls identity and the gate selects login, retry or dashboard.
-4. **Why no router?** D stores three tab choices locally. That is simple but loses deep links and browser navigation.
-5. **How is startup accelerated?** Lazy loading defers feature code. Session restoration overlaps day loading and the UI waits for verified identity.
-6. **What does bootstrap return?** The selected exercises and date lists from one statement. The month subset is derived in JavaScript.
-7. **How are duplicate reads handled?** S shares outstanding bearer-authenticated GET promises by URL and identity, then releases them.
-8. **How does the server identify the owner?** Middleware verifies signed identity and routes pass req.userId to SQL. The date identifies a day within that owner.
-9. **How does session recovery work?** AuthContext retains state for temporary verification failures, offers retry and handles confirmed invalid sessions separately.
-10. **What does logout do?** The server clears the cookie and the client clears local identity. Define broader revocation policy separately.
-11. **How are passwords handled?** Signup hashes with bcryptjs and login compares the submitted value against the stored hash.
-12. **What happens when the final set disappears?** S drops the empty exercise. W deletes the day if the replacement list is empty.
-13. **How can two saves conflict?** Both clients can derive replacements from one snapshot. A revision predicate and conflict handling protect later edits.
-14. **Why stable set IDs?** A positional index can point to a different set after deletion or reordering.
-15. **How do drops affect volume?** Sum weight times reps per stage and count the parent once.
-16. **How is a PR different from estimated strength?** W ranks actual stage load then reps. M estimates a possible maximum using a formula.
-17. **What calculation failed review?** Identical sessions yielded −50% in Analytics because it compared first and last sets. The coach used daily bests and returned zero.
-18. **How does the streak work?** Check today or the preceding eligible day and walk backward through a date set, skipping Sundays.
-19. **Why can a passing build miss Edit?** Transpilation accepts the unresolved callback reference. The existing TS configuration does little JS checking. A click test exposed it.
-20. **What would you index first?** The unique owner/date constraint already supports the key lookup. Measure real plans before adding another index.
-21. **How would you support more users?** Bound reads, measure pool waits and budget connections across replicas. Introduce summaries only for expensive repeated aggregates.
-22. **Which AI inputs are personal?** Recent training history, computed progression and optional training preferences. The input mapper limits profile fields.
-23. **How do you validate the model?** The current parser checks JSON shape and suggestion count. Add evidence checks, length bounds and a deterministic fallback.
-24. **How do you distinguish cold start from slow SQL?** Compare first and repeated browser requests with process startup, database initialization and route/query timings.
-25. **How would you release a schema change?** Add compatible fields, rehearse restore, backfill and compare totals, switch reads and remove legacy paths only after verification.
+1. **What is a workout in this model?** One owner/date row; multiple visits the same day merge.
+2. **Why JSONB for exercises?** Fast nested day read and easy form serialization; fine-grained edits and historical rankings are harder.
+3. **How do you prevent cross-user reads?** JWT middleware supplies `req.userId` and SQL predicates include it; add two-account regression tests.
+4. **Why does the UI store a token and cookie?** It currently supports both transports; simplifying session design is an audit recommendation.
+5. **What does logout revoke?** The cookie/local client token, not already copied signed JWTs.
+6. **How does startup load a returning user?** `/auth/me` validates identity, then dashboard bootstrap retrieves day and dates.
+7. **What is the likely long-load hypothesis?** Serial API calls plus possible hosting cold start; production timing is required.
+8. **What did code splitting accomplish?** Logger, PR, analytics, and telemetry code are deferred until needed.
+9. **Why did the former Edit bug pass build?** `allowJs` without `checkJs` did not comprehensively type-check JS callbacks; the bug was subsequently fixed.
+10. **How does atomic set addition work?** Transaction, owner/date advisory lock, idempotency lookup, read/modify/write, commit.
+11. **What remains unsafe about writes?** The legacy whole-day POST does not use that lock or revision.
+12. **What is idempotency for?** A retry with the same operation ID returns the prior result without repeating a set add.
+13. **Why is current client retry incomplete?** It creates a fresh ID per request and has no same-ID retry path.
+14. **Why use stable set IDs?** Array indices can point to a different set after a concurrent deletion/reorder.
+15. **What happens on a stale edit?** The set path compares expected JSON and returns 409; the old day path does not.
+16. **What is a draft failure case?** Close within 500 ms cancels the pending save timer.
+17. **How is drop volume computed?** Sum stage weight × stage reps; count the parent as one set.
+18. **How are PRs chosen?** Greatest actual stage weight, then reps; they are distinct from estimated 1RM.
+19. **What metric edge case remains?** One-day all-time frequency displays zero because denominator is zero.
+20. **What DB index supports day lookup?** Unique `(user_id,date)` creates an index; additional duplicate indexes need measurement.
+21. **When would you normalize sets?** After realistic PR/analytics query plans breach latency or write contention targets.
+22. **What enters AI prompts?** Selected workout metrics/history and permitted profile fields, not account email/name.
+23. **How can AI advice be grounded?** Deterministic metrics with sample counts and evidence references, then bounded explanatory text.
+24. **Why use migrations?** Reviewable, repeatable schema rollout; startup DDL hides change sequencing and adds boot work.
+25. **What makes a release verifiable?** Public frontend/API build IDs, smoke checks, DB readiness, and rollback/restore steps.
 
 ## 23. Resume wording
 
-Use only statements matching personal contributions. Discuss deployment verification and unpublished work separately.
+Use only bullets matching work personally performed; do not invent user numbers, latency gains, or a production test that did not happen.
 
-- Built a React and Express workout tracker backed by PostgreSQL, supporting calendar-based history, normal sets and multi-stage drop sets.
-- Implemented SQL ranking for exercise records and stage-level training volume calculations.
-- Integrated optional AI summaries using computed workout history, selected profile fields and structured response parsing.
-- Split dashboard features into lazy-loaded modules and combined startup workout reads into a single PostgreSQL statement.
+- Built a React and Express workout tracker backed by PostgreSQL with calendar history, normal sets, and multi-stage drop sets.
+- Implemented transactional, idempotent set mutations with owner/date locking and stale-edit conflict responses.
+- Derived exercise records and stage-level volume analytics from authenticated workout history.
+- Integrated optional AI summaries using computed workout metrics and selected training preferences.
+- Reduced initial JavaScript work with lazy feature modules and a combined workout bootstrap endpoint.
 
 ## 24. Prioritized implementation roadmap
 
-P0 blocks release of affected functionality, P1 addresses important reliability or usability, P2 follows measured need, P3 is discretionary. Hours include implementation and focused checks by one developer familiar with the code. Dependencies override phase order. Start O1/O2 immediately and introduce O3 alongside fixes. Governance estimates exclude independent specialist work, hosting wait time and third-party charges.
+P0 protects user data/release identity; P1 makes daily use and operations dependable; P2 follows measured need; P3 is optional. Hours are rough one-developer estimates including focused verification. Core tasks below sum to **134–234 h**; feature work in section 18 is additional and selectable. Dependencies matter more than phase labels.
 
-**Core scope including F1 export is 168–286 hours.** Optional F2–F7 add 94–158 hours, for **262–444 hours** if all are selected. Estimates overlap with standalone defect estimates in §17. Count each roadmap row once.
+| Task | Phase | Priority | Affected files | Change and dependency | Difficulty / hours | Expected impact and acceptance |
+|---|---|---|---|---|---|---|
+| O1 | 6 Production | P0 | `index.js`, build/deploy config | Build IDs, public alias/API parity; no dependency | Easy 4–8 | Public URLs show target commit and smoke passes |
+| O2 | 3 Performance | P0 | frontend timings, `performance.js` | Cold/warm trace; after O1 | Easy 5–8 | Record auth/bootstrap/usable p50-p95; identify cause |
+| W1 | 1 Critical | P0 | `workouts.js`, `storage.js` | Retire/protect whole-day POST; T1 | Medium 8–14 | Concurrent writes cannot silently overwrite |
+| W2 | 1 Critical | P0 | `WorkoutLogger.jsx`, drafts route | Hydration/save/version; T1 | Medium 10–18 | Rapid close and slow GET preserve latest input |
+| T1 | 6 Production | P0 | `server/test`, browser suite | Disposable DB and core smoke; no dependency | Medium 12–20 | Conflict/idempotency/auth tests gate changes |
+| W3 | 1 Critical | P1 | workout schema/route/client | Stable IDs, revision, same-ID retry; W1,T1 | Hard 16–28 | One-request edit, exact replay, 409 conflict |
+| S1 | 1 Critical | P1 | `db.js`, hosting cert | Verify DB CA; staging connection | Easy 3–6 | Certificate validation on in production |
+| S2 | 1 Critical | P1 | `auth.js`, `AuthContext.jsx` | Session revocation/transport decision; T1 | Hard 16–28 | Old token unusable after account-wide signout |
+| P1 | 2 Refactor | P1 | `workouts.js`, client forms | Canonical validation, real dates, bounds; T1 | Medium 8–14 | Bad/oversized input gets 400, no writes |
+| P2 | 3 Performance | P1 | bootstrap, dashboard | Window date history; O2 | Medium 8–14 | Payload stays bounded with old history |
+| M1 | 2 Refactor | P1 | `analytics.js`, `streak.js` | One-day frequency, timezone/matched periods; T1 | Medium 8–14 | Fixture metrics consistent at boundaries |
+| D1 | 6 Production | P1 | `db.js`, `index.js`, migrations | Versioned migration/readiness; backup first | Medium 12–20 | Restart runs no DDL; DB outage fails readiness |
+| A1 | 5 Advanced | P2 | AI route/service | Timeout, cap, quota, grounded output; T1 | Medium 10–18 | Bounded cost/latency and validation |
+| U1 | 4 UI/UX | P2 | calendar/logger/analytics | Saved status, modal focus, error states; W2 | Medium 8–14 | Keyboard/mobile smoke and honest feedback |
+| D2 | 6 Production | P1 | `DEPLOYMENT.md`, root docs | Setup, backup/restore, rollback, CI; O1,D1 | Easy 6–10 | New maintainer can deploy/recover from docs |
 
-**Ten highest-value actions in suggested order**
+### Phase order and checklist
 
-1. O1 — establish which build users receive.
-2. F01 — restore Edit and cover the click.
-3. O2 — prove recovery before changing persisted formats.
-4. F03 — canonicalize sets and integer reps.
-5. F02 — protect concurrent saves and retries.
-6. F04 — preserve draft units and clear ordering.
-7. F05 — make progress and records agree.
-8. O3 — automate the core journey and undefined-name checks.
-9. U1 — make date selection and logging keyboard accessible.
-10. P3a — fix the chart scale and zero values.
-
-### Phase 1 · Critical fixes
-
-| ID | Issue and recommended change | Affected files | Priority | Difficulty | Hours | Depends on | Impact | Acceptance criteria |
-|---|---|---|---|---|---:|---|---|---|
-| F01 | Restore editing and add regression coverage | L:265–341 | P0 | Easy | 4–6 | None | Historical corrections | Normal and staged edits save, cancel and reopen without exceptions |
-| F02 | Prevent stale replacement using stable IDs, revision checks and retry IDs | S:103, W:289, db.js, D | P0 | Hard | 18–30 | O2 before rollout | Preserve concurrent work | Two writers merge or receive conflict, replay applies once, deletion cannot resurrect a stale day |
-| F03 | Canonicalize stages, integer reps, exercise identity and conversion with legacy reader | W:54, L:184–438, S | P0 | Medium | 10–16 | F01 | Trustworthy sets and PR reads | B05/B09 pass, partial stages flag errors, legacy fixtures reconcile |
-| F04 | Version drafts, preserve units and dirty input, serialize clear and save | L:67–181, W:94–169, S | P0 | Medium | 9–15 | F03 | Reliable resume | B02/B03 pass even after late responses, close and reopen |
-| F05 | Unify session bests, PR ties, time windows and all-time denominator | M, K, W:211, A, L | P0 | Medium | 12–20 | F03 | Comparable metrics | B04/B06/B07/B08 pass, two equal sessions show 0%, sparse data shows unavailable |
-| F06 | Document identity lifecycle, data retention, deletion, provider disclosure and independent assurance gate | auth.js, AuthContext, middleware, DEPLOYMENT.md | P1 | Medium | 8–14 | None | Account governance | Owner approves lifecycle and privacy policy, assurance scope and release criteria recorded |
-
-### Phase 2 · Refactoring
-
-| ID | Issue and recommended change | Affected files | Priority | Difficulty | Hours | Depends on | Impact | Acceptance criteria |
-|---|---|---|---|---|---:|---|---|---|
-| R1 | Separate editor, stage controls and draft hook, bind async results to date and clean timers | L, D, Calendar, StreakCard | P1 | Medium | 8–14 | F01,F04 | Simpler state | Rapid date changes, midnight, close and overlapping notifications behave predictably |
-| R2 | Extract shared metrics, validation and typed contracts, remove unused helpers and format touched code | M, K, W, S, tsconfig.json | P1 | Medium | 10–16 | F05 | Less drift | One formula implementation, invalid payload fixture fails checks, lint catches undefined handlers |
-| R3 | Normalize domain, parser, profile and provider errors with stable codes and one body read | index.js, routes, G, S | P1 | Medium | 5–9 | None | Predictable recovery | B11 passes and invalid input, conflict, unavailable and throttled errors are distinct |
-
-### Phase 3 · Performance
-
-| ID | Issue and recommended change | Affected files | Priority | Difficulty | Hours | Depends on | Impact | Acceptance criteria |
-|---|---|---|---|---|---:|---|---|---|
-| P1a | Measure cold/warm journeys, pool wait, query plans and index usage | db.js, middleware, DEPLOYMENT.md | P1 | Medium | 5–9 | O1 | Target measured delays | Record sample sizes, p50/p95 and bytes for startup, save and analytics |
-| P2a | Reuse save result, fetch narrow records and bound date/history responses compatibly | D, L, W, S | P2 | Medium | 8–14 | F02,P1a | Fewer reads | Single save avoids repeated full PR scans, older clients pass contract tests |
-| P3a | Compute chart scale once, fix zero bars and bound long series | A, C, M, K | P1 | Easy | 4–7 | F05 | Correct cheaper charts | B12 passes, maximum computed once, older dates remain reachable |
-
-### Phase 4 · UI and accessibility
-
-| ID | Issue and recommended change | Affected files | Priority | Difficulty | Hours | Depends on | Impact | Acceptance criteria |
-|---|---|---|---|---|---:|---|---|---|
-| U1 | Accessible calendar, modal, inputs and tab state, phone save flow, retry and undo | Calendar, L, D, App.css, index.css | P1 | Medium | 10–18 | F01 | Usable logging | B10 passes, Escape returns focus, 320 px and zoom preserve actions, failures retain input |
-| U2 | Profile form, first-use guidance, meaningful PR links and chart labels | LoginPage, PRTracker, A, C, S, profile.js | P2 | Medium | 8–14 | F05 | Understandable progress | Preferences round-trip, empty states guide logging, units and comparison dates visible |
-
-### Phase 5 · Advanced capabilities
-
-| ID | Issue and recommended change | Affected files | Priority | Difficulty | Hours | Depends on | Impact | Acceptance criteria |
-|---|---|---|---|---|---:|---|---|---|
-| A1 | Bound AI input/output, deadline, quota, evidence validation and deterministic fallback | G, K, aiAnalysis, C | P1 | Medium | 12–20 | F05,R3,F06 | Bounded spend and grounded advice | Timeout and invalid output retain charts, repeated unchanged requests coalesce, evidence matches fixtures |
-| A2 | Implement F1 versioned export | W, S, D | P1 | Medium | 6–10 | F03 | Portability | Export reproduces sample totals including stages and dates |
-
-### Phase 6 · Production readiness
-
-| ID | Issue and recommended change | Affected files | Priority | Difficulty | Hours | Depends on | Impact | Acceptance criteria |
-|---|---|---|---|---|---:|---|---|---|
-| O1 | Identify released builds, verify public domain, API revision and rollback destination | vercel.json, render.yaml, DEPLOYMENT.md | P0 | Easy | 2–4 | None | Release confidence | Public asset and API identifiers match intended commit |
-| O2 | Introduce migrations, managed backup and restore rehearsal | db.js, proposed migrations, DEPLOYMENT.md | P0 | Medium | 8–14 | None | Recoverability | Restore succeeds in isolation, clean and upgraded schemas agree |
-| O3 | Pin runtime and installs, gate CI on lint, type checks, builds, API and browser journeys | manifests, locks, tests, proposed CI | P1 | Medium | 14–24 | None | Catch regressions | Clean checkout passes, deliberate editor regression fails CI |
-| O4 | Readiness, draining, redacted monitoring, deployment guide and environment template | index.js, middleware, DEPLOYMENT.md, proposed README | P1 | Medium | 7–12 | O1,O2 | Operable service | Readiness follows DB, shutdown drains, alerts tested and setup reproducible |
-
-### Implementation checklist
-
-- [ ] **F01** Restore editing and add regression coverage
-- [ ] **F02** Prevent stale replacement using stable IDs, revision checks and retry IDs
-- [ ] **F03** Canonicalize stages, integer reps, exercise identity and conversion with legacy reader
-- [ ] **F04** Version drafts, preserve units and dirty input, serialize clear and save
-- [ ] **F05** Unify session bests, PR ties, time windows and all-time denominator
-- [ ] **F06** Document identity lifecycle, data retention, deletion, provider disclosure and independent assurance gate
-- [ ] **R1** Separate editor, stage controls and draft hook, bind async results to date and clean timers
-- [ ] **R2** Extract shared metrics, validation and typed contracts, remove unused helpers and format touched code
-- [ ] **R3** Normalize domain, parser, profile and provider errors with stable codes and one body read
-- [ ] **P1a** Measure cold/warm journeys, pool wait, query plans and index usage
-- [ ] **P2a** Reuse save result, fetch narrow records and bound date/history responses compatibly
-- [ ] **P3a** Compute chart scale once, fix zero bars and bound long series
-- [ ] **U1** Accessible calendar, modal, inputs and tab state, phone save flow, retry and undo
-- [ ] **U2** Profile form, first-use guidance, meaningful PR links and chart labels
-- [ ] **A1** Bound AI input/output, deadline, quota, evidence validation and deterministic fallback
-- [ ] **A2** Implement F1 versioned export
-- [ ] **O1** Identify released builds, verify public domain, API revision and rollback destination
-- [ ] **O2** Introduce migrations, managed backup and restore rehearsal
-- [ ] **O3** Pin runtime and installs, gate CI on lint, type checks, builds, API and browser journeys
-- [ ] **O4** Readiness, draining, redacted monitoring, deployment guide and environment template
-- [ ] Complete independent security assurance and resolve release-blocking findings before wider use.
-- [ ] F2 Validate demand for reusable templates.
-- [ ] F3 Add a rest timer if users leave the app between sets.
-- [ ] F4 Add matched weekly reports after F05.
-- [ ] F5 Add optional effort tracking after F03.
-- [ ] F6 Evaluate opt-in offline sync after F02 and F06.
-- [ ] F7 Evaluate substitutions and planning after stable exercise IDs and profile support.
+- [ ] **Phase 1 critical:** W1, W2, W3, S1, S2; test before rollout.
+- [ ] **Phase 2 refactor:** P1 and M1; extract shared metric/validation helpers while touching these paths.
+- [ ] **Phase 3 performance:** O2 and P2; use live timings before changing hosting or DB layout.
+- [ ] **Phase 4 UI/UX:** U1, profile editor, fast repeat, accessible chart summaries.
+- [ ] **Phase 5 advanced:** A1; then select F1–F8 by real user need.
+- [ ] **Phase 6 production:** O1, T1, D1, D2; automate release and recovery gates.
+- [ ] Recheck every closed item against its acceptance condition and update this report's snapshot/date.
 
 ## 25. Final recommendations
 
-Approve a small correctness milestone first. Its demo should edit a historical drop set, restore a pounds draft, handle two simultaneous saves and show identical progress across dashboard and coach. Verify the public release and rollback path before expanding access. Keep the monolith, measure the actual slow journey, and fund only changes that address a recorded constraint.
+First establish what code users receive and where they wait. Then close the old write bypass and draft-loss path, backed by a small disposable-PostgreSQL and browser suite. Move schema and health to an explicit release process. Spend product time on export, templates, and quick logging after the core data path is trustworthy. Keep the architecture small; choose caching, a paid API tier, normalized tables, or offline sync only from measured need and a clear user benefit.
 
-## 26. Commands, results and limitations
+## 26. Commands, results, and audit limits
 
 | Check | Result |
 |---|---|
-| git status --short --branch, git ls-files, git rev-parse --short HEAD, targeted git show | Identified current revision, tracked tree and unpublished work. HEAD lacks the local edit handlers |
-| Recursive rg and targeted Get-Content reads | Reviewed application sources, route mounts, SQL, styles, tests, manifests and deployment guidance. Excluded generated trees, installed packages and irrelevant binary assets from source review |
-| npm.cmd test --prefix server | 13 passed, 0 failed. Mocked/pure checks, no database writes |
-| node node_modules/typescript/bin/tsc --noEmit --incremental false | Completed without diagnostics under the limited src configuration |
-| Vite JavaScript build with configLoader runner and build.write false | Succeeded in memory, 45 modules. Avoided replacing dist. Existing build entry matched the in-memory entry filename |
-| Lint | No configured lint command or tracked ESLint/Prettier configuration. No packages installed |
-| Node ESM fixture calling calculateMetrics and buildWorkoutContext | Reproduced B04 with two identical days, 900 combined volume |
-| Loopback fixture server and browser | First isolated connection timed out. Second loopback preview rendered login, dashboard and logger. Clicking Edit reproduced B01. No real account or database involved |
+| `git rev-parse --short HEAD`; `git status --short` | `c05e199`; prior untracked short priority report was present before this rewrite |
+| `rg --files` and targeted `rg -n`/`Get-Content` | Reviewed frontend, routes, services, SQL, config, docs, and test inventory |
+| `npm.cmd run build` | Passed; warm rerun Vite build reported 205 ms |
+| `npm.cmd test --prefix server` | 13 passed, 0 failed |
+| `node --test --experimental-test-coverage server/test/*.test.js` | 13 passed; 57.84% aggregate line, 16.63% workout route line |
+| `npm.cmd audit --offline --json`, root and server | 0 cached advisories; online current advisory status not established |
+| Synthetic `calculateMetrics` Node fixture | 1,040 days / 24,960 sets; 30 runs; median 12.22 ms, p95 25.84 ms |
+| Production build asset inspection | Largest JS file 189,765 bytes raw, 59,665 gzip |
 
-Evidence includes static reasoning, fresh checks above and explicitly dated prior deployment observations. No production database inspection, migration, load test, live provider call, vulnerability discovery, advisory scan, cross-account manipulation or complete device/accessibility certification. Hosting configuration, traffic, backups, production revision, provider accuracy and actual operating costs remain unverified. Mermaid source is included for a compatible Markdown viewer. Estimates and proposed snippets are planning aids. The report is the sole project artifact created for this audit.
+No `DATABASE_URL` was available in the audit environment, so no live PostgreSQL schema inspection, `EXPLAIN ANALYZE`, migration, or authenticated API test was performed. Initial audit web fetch could not reach the public URLs. The follow-up below provides two public HTTP timing observations, but no full real-user loading trace, mobile browser test, or AI-provider quality claim. The prior local browser and disposable-DB checks from earlier releases are history, not rerun evidence. The UI review is primarily source-based. Security review is defensive source inspection, not a penetration test. Effort estimates are planning ranges, not guarantees.
+
+### Implementation follow-up, 4 December 2026
+
+This report scores the audited `c05e199` baseline. Work completed afterward in the same workspace includes rejecting the old whole-day write route with 410 (D01), saving drafts before closing the logger and waiting for hydration (D02), validating real bootstrap dates (D03), correcting one-day all-time frequency (D05), preserving operation IDs for a network retry, bounding AI provider requests, redacting request paths, adding release markers/readiness, and adding CI plus route tests. The local build and **16 server tests** pass on these changes. D04's historical duplicate data remains unexamined. The score and roadmap are baseline judgments, not a claim that every item is complete.
+
+With network access for the release check, the public API's first health request took about **17.07 seconds to first byte** and the immediately repeated request about **0.36 seconds**; the public frontend still served `index-CjlMPP-a.js` from an earlier build. These are two point observations, not a p95 benchmark. Production deployment and alias promotion must be verified separately after publishing.

@@ -9,7 +9,7 @@ Use these settings:
 - Root Directory: `server`
 - Build Command: `npm install`
 - Start Command: `npm start`
-- Health Check Path: `/api/health`
+- Health Check Path: `/api/ready`
 
 Set backend environment variables in Render:
 
@@ -31,7 +31,7 @@ After deploy, copy your Render backend URL, for example:
 
 ## 2) Deploy frontend to Vercel
 
-Import this repository into Vercel and deploy the root project (`d:/proj`).
+Import this repository into Vercel and deploy the repository root.
 
 Set frontend environment variable in Vercel:
 
@@ -44,7 +44,14 @@ Then redeploy frontend.
 - Open frontend on Vercel.
 - Sign up/login.
 - Confirm requests hit Render (`/api/auth/*`, `/api/workouts/*`).
-- Confirm browser cookies are present for auth and sessions persist.
+- Confirm the public domain serves the intended release: inspect the
+  `data-liftlog-release` attribute on the HTML element and compare it with
+  `release` from the backend `/api/health` response and the Git commit.
+- Confirm the backend `/api/ready` returns `{"status":"ready"}`.
+- Confirm the session persists after a reload, and add/edit/remove a test set
+  in a disposable account. The older whole-day POST now returns 410.
+- Verify that the public production domain, rather than only a preview URL,
+  points to the new frontend build.
 
 ## Notes
 

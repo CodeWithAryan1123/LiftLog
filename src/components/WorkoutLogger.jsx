@@ -32,6 +32,8 @@ export default function WorkoutLogger({
   const [inlineDropReps, setInlineDropReps] = useState('');
   const [weightUnit, setWeightUnit] = useState('kg');
   const [saving, setSaving] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [draftLoaded, setDraftLoaded] = useState(false);
   const [currentPR, setCurrentPR] = useState(null);
   const [error, setError] = useState('');
   const [editingSetIndex, setEditingSetIndex] = useState(null);
@@ -67,6 +69,7 @@ export default function WorkoutLogger({
   useEffect(() => {
     let active = true;
     draftReady.current = false;
+    setDraftLoaded(false);
     getWorkoutDraft(selectedDate, exerciseName)
       .then((draft) => {
         if (!active) return;
@@ -82,11 +85,13 @@ export default function WorkoutLogger({
           setInlineDropReps(draft.inlineDropReps || '');
         }
         draftReady.current = true;
+        setDraftLoaded(true);
       })
       .catch((err) => {
         console.error(err);
         if (active) {
           draftReady.current = true;
+          setDraftLoaded(true);
           setError(err.message || 'Unable to load unfinished workout');
         }
       });
@@ -95,24 +100,49 @@ export default function WorkoutLogger({
     };
   }, [selectedDate, exerciseName]);
 
-  useEffect(() => {
-    if (!draftReady.current) return undefined;
+  function currentDraft() {
     const hasDraft = weight !== ''
       || reps !== ''
       || isDropSet
       || dropStages.some((stage) => stage.weight !== '' || stage.reps !== '')
       || inlineDropWeight !== ''
       || inlineDropReps !== '';
+    return hasDraft ? {
+      weight,
+      reps,
+      weightUnit,
+      isDropSet,
+      dropStages,
+      inlineDropWeight,
+      inlineDropReps,
+    } : null;
+  }
+
+  async function handleClose() {
+    if (saving || closing) return;
+    if (!draftLoaded) {
+      onClose();
+      return;
+    }
+    setClosing(true);
+    try {
+      const draft = currentDraft();
+      if (draft) await saveWorkoutDraft(selectedDate, exerciseName, draft);
+      else await clearWorkoutDraft(selectedDate, exerciseName);
+      onClose();
+    } catch (err) {
+      setError(err.message || 'Unable to save unfinished workout');
+      setClosing(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!draftReady.current) return undefined;
+    const draft = currentDraft();
     const timeoutId = window.setTimeout(() => {
-      const operation = hasDraft ? saveWorkoutDraft(selectedDate, exerciseName, {
-        weight,
-        reps,
-        weightUnit,
-        isDropSet,
-        dropStages,
-        inlineDropWeight,
-        inlineDropReps,
-      }) : clearWorkoutDraft(selectedDate, exerciseName);
+      const operation = draft
+        ? saveWorkoutDraft(selectedDate, exerciseName, draft)
+        : clearWorkoutDraft(selectedDate, exerciseName);
       operation.catch((err) => {
         console.error(err);
         setError(err.message || 'Unable to save unfinished workout');
@@ -452,11 +482,11 @@ export default function WorkoutLogger({
   const validDropCount = dropStages.filter((s) => s.weight !== '' && s.reps !== '').length;
 
   return (
-    <div className="wl-overlay" onClick={onClose}>
+    <div className="wl-overlay" onClick={handleClose}>
       <div className="wl-modal" onClick={(e) => e.stopPropagation()}>
 
         <div className="wl-top-bar">
-          <button className="wl-close" onClick={onClose}>
+          <button className="wl-close" onClick={handleClose} disabled={closing || saving} aria-label="Close workout logger">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
           <span className="wl-top-label">{bodyPart}</span>
@@ -685,7 +715,9 @@ export default function WorkoutLogger({
             </div>
           )}
 
-          <form className="wl-form" onSubmit={handleAddSet}>
+          {!draftLoaded && <p role="status">Loading unfinished set...</p>}
+          {closing && <p role="status">Saving unfinished set...</p>}
+          {draftLoaded && <form className="wl-form" onSubmit={handleAddSet}>
             <div className="wl-type-toggle">
               <button
                 type="button"
@@ -817,7 +849,7 @@ export default function WorkoutLogger({
                 ? 'Add Drop Set'
                 : 'Add Set'}
             </button>
-          </form>
+          </form>}
         </div>
       </div>
     </div>

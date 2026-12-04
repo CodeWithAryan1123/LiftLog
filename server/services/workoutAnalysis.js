@@ -84,6 +84,7 @@ export function hasSufficientHistory(context) {
 export async function generateWorkoutAnalysis(context, {
   fetchImpl = fetch,
   env = process.env,
+  timeoutMs = 20_000,
 } = {}) {
   const config = providerConfig(env);
   if (!config.apiKey) {
@@ -92,25 +93,41 @@ export async function generateWorkoutAnalysis(context, {
     throw error;
   }
 
-  const response = await fetchImpl(`${config.baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.apiKey}`,
-    },
-    body: JSON.stringify({
-      model: config.model,
-      temperature: 0.2,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        {
-          role: 'user',
-          content: JSON.stringify(analysisInput(context)),
-        },
-      ],
-    }),
-  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  let response;
+  try {
+    response = await fetchImpl(`${config.baseUrl}/chat/completions`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${config.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: config.model,
+        temperature: 0.2,
+        max_tokens: 500,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          {
+            role: 'user',
+            content: JSON.stringify(analysisInput(context)),
+          },
+        ],
+      }),
+    });
+  } catch (cause) {
+    const error = new Error(controller.signal.aborted
+      ? 'The AI analysis service took too long. Please try again.'
+      : 'The AI analysis service is unavailable. Please try again later.');
+    error.code = 'AI_PROVIDER_ERROR';
+    error.cause = cause;
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
 
   if (!response.ok) {
     const error = new Error(

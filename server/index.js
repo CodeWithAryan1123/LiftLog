@@ -3,7 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import requestLogger from './middleware/logging.js';
 import performanceMiddleware from './middleware/performance.js';
-import { initDb, closeDb } from './db.js';
+import { initDb, closeDb, query } from './db.js';
 import authRoutes from './routes/auth.js';
 import workoutRoutes from './routes/workouts.js';
 import analyticsRoutes from './routes/analytics.js';
@@ -44,7 +44,16 @@ app.use('/api/ai-analysis', aiAnalysisRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', release: 'atomic-set-mutations-v1' });
+  res.json({ status: 'ok', release: process.env.RENDER_GIT_COMMIT || process.env.GIT_COMMIT || 'local' });
+});
+
+app.get('/api/ready', async (_req, res) => {
+  try {
+    await query('SELECT 1');
+    res.json({ status: 'ready' });
+  } catch {
+    res.status(503).json({ status: 'unavailable' });
+  }
 });
 
 // Error handling middleware
