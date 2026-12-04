@@ -6,7 +6,7 @@ import LoadingScreen from './LoadingScreen';
 const WorkoutDashboard = lazy(() => import('./WorkoutDashboard'));
 
 function AppContent() {
-  const { user, loading, sessionError, retrySession } = useAuth();
+  const { user, loading, waking, sessionError, retrySession } = useAuth();
   if (sessionError) {
     return (
       <main className="app-loading">
@@ -16,6 +16,9 @@ function AppContent() {
     );
   }
   if (!user && !loading) return <LoginPage />;
+  if (!user && loading) {
+    return <LoadingScreen message={waking ? 'Starting the workout service...' : 'Loading...'} />;
+  }
 
   return (
     <Suspense fallback={<LoadingScreen />}>

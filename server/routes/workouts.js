@@ -49,37 +49,47 @@ router.param('date', (req, res, next, date) => {
   next();
 });
 
-function validateExercises(exercises) {
+function validWeight(value) {
+  return (typeof value === 'number' || (typeof value === 'string' && value.trim() !== ''))
+    && Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 100000;
+}
+
+function validReps(value) {
+  return (typeof value === 'number' || (typeof value === 'string' && value.trim() !== ''))
+    && Number.isInteger(Number(value)) && Number(value) > 0 && Number(value) <= 10000;
+}
+
+export function validateExercises(exercises) {
   if (!Array.isArray(exercises)) return 'Exercises must be an array.';
+  if (exercises.length > 100) return 'Too many exercises in one day.';
 
   for (const entry of exercises) {
-    if (!entry || typeof entry !== 'object' || typeof entry.exercise !== 'string' || !entry.exercise.trim()) {
+    if (!entry || typeof entry !== 'object' || typeof entry.exercise !== 'string'
+      || !entry.exercise.trim() || entry.exercise.length > 255) {
       return 'Each exercise must have a name.';
     }
-    if (!Array.isArray(entry.sets) || entry.sets.length === 0) {
-      return 'Each exercise must have at least one set.';
+    if (entry.bodyPart !== undefined
+      && (typeof entry.bodyPart !== 'string' || entry.bodyPart.length > 100)) {
+      return 'Exercise body part is invalid.';
+    }
+    if (!Array.isArray(entry.sets) || entry.sets.length === 0 || entry.sets.length > 100) {
+      return 'Each exercise must have 1 to 100 sets.';
     }
 
     for (const set of entry.sets) {
       if (!set || typeof set !== 'object') return 'Each set must be an object.';
-      if (!Number.isFinite(Number(set.weight)) || Number(set.weight) < 0) {
+      if (!validWeight(set.weight)) {
         return 'Set weight must be a non-negative number.';
       }
-      if (!Number.isInteger(Number(set.reps)) || Number(set.reps) <= 0) {
+      if (!validReps(set.reps)) {
         return 'Set reps must be a positive whole number.';
       }
       if (set.drops !== undefined) {
-        if (!Array.isArray(set.drops) || set.drops.length === 0) {
+        if (!Array.isArray(set.drops) || set.drops.length === 0 || set.drops.length > 12) {
           return 'Drop stages must be a non-empty array.';
         }
         for (const drop of set.drops) {
-          if (
-            !drop
-            || !Number.isFinite(Number(drop.weight))
-            || Number(drop.weight) < 0
-            || !Number.isInteger(Number(drop.reps))
-            || Number(drop.reps) <= 0
-          ) {
+          if (!drop || !validWeight(drop.weight) || !validReps(drop.reps)) {
             return 'Drop stage weight and reps must be valid positive values.';
           }
         }
@@ -94,9 +104,10 @@ export function validateDraft(draft) {
   if (!draft || typeof draft !== 'object' || Array.isArray(draft)) {
     return 'Draft must be an object.';
   }
-  const fields = ['weight', 'reps'];
+  const fields = ['weight', 'reps', 'inlineDropWeight', 'inlineDropReps'];
   for (const field of fields) {
-    if (draft[field] !== undefined && typeof draft[field] !== 'string') {
+    if (draft[field] !== undefined
+      && (typeof draft[field] !== 'string' || draft[field].length > 64)) {
       return `Draft ${field} must be a string.`;
     }
   }
@@ -112,8 +123,8 @@ export function validateDraft(draft) {
     }
     if (draft.dropStages.some((stage) => (
       !stage || typeof stage !== 'object'
-      || (stage.weight !== undefined && typeof stage.weight !== 'string')
-      || (stage.reps !== undefined && typeof stage.reps !== 'string')
+      || (stage.weight !== undefined && (typeof stage.weight !== 'string' || stage.weight.length > 64))
+      || (stage.reps !== undefined && (typeof stage.reps !== 'string' || stage.reps.length > 64))
     ))) {
       return 'Draft drop stages are invalid.';
     }

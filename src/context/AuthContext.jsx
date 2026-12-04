@@ -38,11 +38,13 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(() => Boolean(getToken()));
   const [sessionError, setSessionError] = useState(false);
+  const [waking, setWaking] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   function retrySession() {
     setSessionError(false);
     setLoading(true);
+    setWaking(false);
     setAttempt((previous) => previous + 1);
   }
 
@@ -50,11 +52,15 @@ export function AuthProvider({ children }) {
     const token = getToken();
     if (!token) {
       setLoading(false);
+      setWaking(false);
       return;
     }
     let cancelled = false;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30_000);
+    const notice = setTimeout(() => {
+      if (!cancelled) setWaking(true);
+    }, 5_000);
+    const timeout = setTimeout(() => controller.abort(), 75_000);
     async function verifySession() {
       try {
         const res = await fetch(`${API}/me`, {
@@ -74,13 +80,18 @@ export function AuthProvider({ children }) {
       } catch {
         if (!cancelled) setSessionError(true);
       } finally {
+        clearTimeout(notice);
         clearTimeout(timeout);
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+          setWaking(false);
+        }
       }
     }
     verifySession();
     return () => {
       cancelled = true;
+      clearTimeout(notice);
       clearTimeout(timeout);
       controller.abort();
     };
@@ -128,5 +139,5 @@ export function AuthProvider({ children }) {
     }
   }
 
-  return <AuthContext.Provider value={{ user, loading, sessionError, retrySession, login, signup, logout }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ user, loading, waking, sessionError, retrySession, login, signup, logout }}>{children}</AuthContext.Provider>;
 }
