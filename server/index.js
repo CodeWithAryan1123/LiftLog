@@ -44,7 +44,7 @@ app.use('/api/ai-analysis', aiAnalysisRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok' });
+  res.json({ status: 'ok', release: 'atomic-set-mutations-v1' });
 });
 
 // Error handling middleware
