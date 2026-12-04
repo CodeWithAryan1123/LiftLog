@@ -17,6 +17,7 @@ export default function AnalyticsDashboard({ refreshKey }) {
   const [analytics, setAnalytics] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const maxDailyVolume = Math.max(...(analytics?.daily || []).map((day) => day.volume), 0);
 
   useEffect(() => {
     let active = true;
@@ -95,12 +96,11 @@ export default function AnalyticsDashboard({ refreshKey }) {
             ) : (
               <div className="analytics-daily-list">
                 {analytics.daily.map((day) => {
-                  const maxVolume = Math.max(...analytics.daily.map((item) => item.volume), 1);
                   return (
                     <div className="analytics-day" key={day.date}>
                       <span>{new Date(`${day.date}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
                       <div className="analytics-bar-track">
-                        <div className="analytics-bar" style={{ width: `${Math.max((day.volume / maxVolume) * 100, 3)}%` }} />
+                        <div className="analytics-bar" style={{ width: `${maxDailyVolume ? (day.volume / maxDailyVolume) * 100 : 0}%` }} />
                       </div>
                       <strong>{number(day.volume)} kg</strong>
                     </div>

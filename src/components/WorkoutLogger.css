@@ -260,7 +260,25 @@
   transition: all var(--dur) var(--ease);
 }
 
+.wl-row-edit {
+  color: var(--text-dim);
+  font-size: 0.68rem;
+  padding: 4px 6px;
+  border-radius: 4px;
+  opacity: 0;
+  transition: all var(--dur) var(--ease);
+}
+
+.wl-row-edit:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .wl-row:hover .wl-row-del {
+  opacity: 1;
+}
+
+.wl-row:hover .wl-row-edit {
   opacity: 1;
 }
 
@@ -413,6 +431,16 @@
 .wl-inline-cancel {
   background: var(--bg-elevated);
   color: var(--text-muted);
+}
+
+.wl-edit-set-box {
+  margin: 8px;
+}
+
+.wl-edit-drop-stages {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 /* Form */

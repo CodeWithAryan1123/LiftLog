@@ -33,14 +33,17 @@ export default function Calendar({
     const hasWorkout = workoutDates.has(dateStr);
 
     cells.push(
-      <div
+      <button
         key={dateStr}
+        type="button"
         className={`cal-cell ${isSelected ? 'cal-selected' : ''} ${isToday ? 'cal-today' : ''}`}
         onClick={() => onSelectDate(dateStr)}
+        aria-label={`${dateStr}${hasWorkout ? ', workout logged' : ''}`}
+        aria-pressed={isSelected}
       >
         <span className="cal-day-num">{d}</span>
         {hasWorkout && <span className="cal-dot" />}
-      </div>
+      </button>
     );
   }
 

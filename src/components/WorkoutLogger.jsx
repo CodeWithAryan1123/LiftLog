@@ -1,5 +1,13 @@
-import { useState, useEffect } from 'react';
-import { addSetToExercise, updateSet, removeSet, getAllPRs } from '../utils/storage';
+import { useState, useEffect, useRef } from 'react';
+import {
+  addSetToExercise,
+  updateSet,
+  removeSet,
+  getAllPRs,
+  getWorkoutDraft,
+  saveWorkoutDraft,
+  clearWorkoutDraft,
+} from '../utils/storage';
 import './WorkoutLogger.css';
 
 const KG_TO_LB = 2.20462;
@@ -26,6 +34,11 @@ export default function WorkoutLogger({
   const [saving, setSaving] = useState(false);
   const [currentPR, setCurrentPR] = useState(null);
   const [error, setError] = useState('');
+  const [editingSetIndex, setEditingSetIndex] = useState(null);
+  const [editWeight, setEditWeight] = useState('');
+  const [editReps, setEditReps] = useState('');
+  const [editDropStages, setEditDropStages] = useState([]);
+  const draftReady = useRef(false);
 
   const exerciseEntry = dayWorkouts?.find((e) => e.exercise === exerciseName);
   const sets = exerciseEntry?.sets || [];
@@ -50,6 +63,73 @@ export default function WorkoutLogger({
       active = false;
     };
   }, [exerciseName, dayWorkouts]);
+
+  useEffect(() => {
+    let active = true;
+    draftReady.current = false;
+    getWorkoutDraft(selectedDate, exerciseName)
+      .then((draft) => {
+        if (!active) return;
+        if (draft) {
+          setWeightUnit(draft.weightUnit === 'lbs' ? 'lbs' : 'kg');
+          setWeight(draft.weight || '');
+          setReps(draft.reps || '');
+          setIsDropSet(Boolean(draft.isDropSet));
+          if (Array.isArray(draft.dropStages) && draft.dropStages.length > 0) {
+            setDropStages(draft.dropStages);
+          }
+          setInlineDropWeight(draft.inlineDropWeight || '');
+          setInlineDropReps(draft.inlineDropReps || '');
+        }
+        draftReady.current = true;
+      })
+      .catch((err) => {
+        console.error(err);
+        if (active) {
+          draftReady.current = true;
+          setError(err.message || 'Unable to load unfinished workout');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedDate, exerciseName]);
+
+  useEffect(() => {
+    if (!draftReady.current) return undefined;
+    const hasDraft = weight !== ''
+      || reps !== ''
+      || isDropSet
+      || dropStages.some((stage) => stage.weight !== '' || stage.reps !== '')
+      || inlineDropWeight !== ''
+      || inlineDropReps !== '';
+    const timeoutId = window.setTimeout(() => {
+      const operation = hasDraft ? saveWorkoutDraft(selectedDate, exerciseName, {
+        weight,
+        reps,
+        weightUnit,
+        isDropSet,
+        dropStages,
+        inlineDropWeight,
+        inlineDropReps,
+      }) : clearWorkoutDraft(selectedDate, exerciseName);
+      operation.catch((err) => {
+        console.error(err);
+        setError(err.message || 'Unable to save unfinished workout');
+      });
+    }, 500);
+    return () => window.clearTimeout(timeoutId);
+  }, [
+    selectedDate,
+    exerciseName,
+    weight,
+    reps,
+    weightUnit,
+    isDropSet,
+    dropStages,
+    inlineDropWeight,
+    inlineDropReps,
+  ]);
 
   function handleAddDropStage() {
     setDropStages((prev) => [...prev, { weight: '', reps: '' }]);
@@ -146,6 +226,9 @@ export default function WorkoutLogger({
           { weight: '', reps: '' },
         ]);
         setIsDropSet(false);
+        clearWorkoutDraft(selectedDate, exerciseName).catch((err) => {
+          console.error(err);
+        });
         onUpdate(updated, isNewPR);
       } catch (err) {
         console.error(err);
@@ -166,10 +249,15 @@ export default function WorkoutLogger({
           isDropSet: false,
         };
         const updated = await addSetToExercise(selectedDate, exerciseName, bodyPart, newSet);
-        const isNewPR = !currentPR || newSet.weight > currentPR.weight;
+        const isNewPR = !currentPR
+          || newSet.weight > currentPR.weight
+          || (newSet.weight === currentPR.weight && newSet.reps > currentPR.reps);
 
         setWeight('');
         setReps('');
+        clearWorkoutDraft(selectedDate, exerciseName).catch((err) => {
+          console.error(err);
+        });
         onUpdate(updated, isNewPR);
       } catch (err) {
         console.error(err);
@@ -180,6 +268,82 @@ export default function WorkoutLogger({
     }
   }
 
+  function startEditingSet(index) {
+    const target = sets[index];
+    if (!target) return;
+    setEditingSetIndex(index);
+    setEditWeight(formatWeight(target.weight));
+    setEditReps(String(target.reps));
+    setEditDropStages(
+      target.drops?.length
+        ? target.drops.map((drop) => ({
+            weight: formatWeight(drop.weight),
+            reps: String(drop.reps),
+          }))
+        : [{ weight: formatWeight(target.weight), reps: String(target.reps) }]
+    );
+    setError('');
+  }
+
+  function cancelEditingSet() {
+    setEditingSetIndex(null);
+    setEditWeight('');
+    setEditReps('');
+    setEditDropStages([]);
+  }
+
+  function handleEditDropStageChange(index, field, value) {
+    setEditDropStages((prev) => prev.map((stage, stageIndex) => (
+      stageIndex === index ? { ...stage, [field]: value } : stage
+    )));
+  }
+
+  async function handleSaveSetEdit(index) {
+    if (saving || !editWeight || !editReps) return;
+    const target = sets[index];
+    if (!target) return;
+    if (!Number.isFinite(Number(editWeight)) || Number(editWeight) < 0
+      || !Number.isFinite(Number(editReps)) || Number(editReps) <= 0) {
+      setError('Weight and reps must be valid values.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      const isDrop = Boolean(target.isDropSet);
+      const drops = isDrop
+        ? editDropStages
+          .filter((stage) => stage.weight !== '' && stage.reps !== '')
+          .map((stage) => ({ weight: convertToKg(stage.weight), reps: Number(stage.reps) }))
+        : undefined;
+      if (isDrop && (!drops || drops.length === 0)) {
+        throw new Error('At least one valid drop stage is required.');
+      }
+      if (isDrop && drops.some((drop) => !Number.isFinite(drop.weight) || drop.weight < 0
+        || !Number.isFinite(drop.reps) || drop.reps <= 0)) {
+        throw new Error('Drop stage weight and reps must be valid values.');
+      }
+      const updatedFields = isDrop
+        ? {
+            weight: Math.max(...drops.map((drop) => drop.weight)),
+            reps: drops.reduce((total, drop) => total + drop.reps, 0),
+            drops,
+          }
+        : {
+            weight: convertToKg(editWeight),
+            reps: Number(editReps),
+          };
+      const updated = await updateSet(selectedDate, exerciseName, index, updatedFields);
+      cancelEditingSet();
+      onUpdate(updated, false);
+    } catch (err) {
+      console.error(err);
+      setError(err.message || 'Unable to edit set');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handleToggleDropSet(index) {
     if (saving) return;
     setSaving(true);
@@ -187,7 +351,10 @@ export default function WorkoutLogger({
     try {
       const targetSet = sets[index];
       const willBeDrop = !targetSet.isDropSet;
-      const updatedFields = { isDropSet: willBeDrop };
+      const updatedFields = {
+        isDropSet: willBeDrop,
+        drops: willBeDrop ? targetSet.drops : undefined,
+      };
       if (willBeDrop && (!targetSet.drops || targetSet.drops.length === 0)) {
         updatedFields.drops = [{ weight: targetSet.weight, reps: targetSet.reps }];
       }
@@ -202,6 +369,7 @@ export default function WorkoutLogger({
   }
 
   async function handleRemoveSet(index) {
+    if (saving) return;
     setSaving(true);
     setError('');
     try {
@@ -334,6 +502,57 @@ export default function WorkoutLogger({
                     key={i}
                     className={`wl-row ${isDrop ? 'wl-row-dropset' : ''} ${currentPR && set.weight >= currentPR.weight ? 'wl-row-pr' : ''}`}
                   >
+                    {editingSetIndex === i ? (
+                      <div className="wl-inline-add-box wl-edit-set-box">
+                        <span className="wl-inline-add-title">Edit Set {i + 1}:</span>
+                        <div className="wl-inline-add-inputs">
+                          <input
+                            type="number"
+                            aria-label="Edited weight"
+                            value={editWeight}
+                            onChange={(e) => setEditWeight(e.target.value)}
+                            min="0"
+                            step="0.5"
+                          />
+                          <input
+                            type="number"
+                            aria-label="Edited reps"
+                            value={editReps}
+                            onChange={(e) => setEditReps(e.target.value)}
+                            min="1"
+                          />
+                          <button type="button" className="wl-inline-btn wl-inline-save" onClick={() => handleSaveSetEdit(i)} disabled={saving}>
+                            Save
+                          </button>
+                          <button type="button" className="wl-inline-btn wl-inline-cancel" onClick={cancelEditingSet} disabled={saving}>
+                            Cancel
+                          </button>
+                        </div>
+                        {isDrop && (
+                          <div className="wl-edit-drop-stages">
+                            {editDropStages.map((stage, stageIndex) => (
+                              <div className="wl-inline-add-inputs" key={stageIndex}>
+                                <input
+                                  type="number"
+                                  aria-label={`Edited drop ${stageIndex + 1} weight`}
+                                  value={stage.weight}
+                                  onChange={(e) => handleEditDropStageChange(stageIndex, 'weight', e.target.value)}
+                                  min="0"
+                                  step="0.5"
+                                />
+                                <input
+                                  type="number"
+                                  aria-label={`Edited drop ${stageIndex + 1} reps`}
+                                  value={stage.reps}
+                                  onChange={(e) => handleEditDropStageChange(stageIndex, 'reps', e.target.value)}
+                                  min="1"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
                     <div className="wl-row-main-line">
                       <span className="wl-row-num">{i + 1}</span>
                       <button
@@ -352,6 +571,14 @@ export default function WorkoutLogger({
                         {set.reps} <small className="wl-unit">reps</small>
                       </span>
                       <button
+                        className="wl-row-edit"
+                        onClick={() => startEditingSet(i)}
+                        title="Edit set"
+                        disabled={saving}
+                      >
+                        Edit
+                      </button>
+                      <button
                         className="wl-row-del"
                         onClick={() => handleRemoveSet(i)}
                         title="Remove set"
@@ -360,6 +587,7 @@ export default function WorkoutLogger({
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
                       </button>
                     </div>
+                    )}
 
                     {/* Breakdown of all weights/reps trained in this drop set */}
                     {isDrop && dropsList && (

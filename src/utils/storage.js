@@ -6,6 +6,7 @@ const ANALYTICS_API = `${API_BASE}/api/analytics`;
 const AI_ANALYSIS_API = `${API_BASE}/api/ai-analysis`;
 const AI_CONTEXT_API = `${API_BASE}/api/ai-context`;
 const requestCache = new Map();
+const draftQueue = new Map();
 
 function headers() {
   const h = { 'Content-Type': 'application/json' };
@@ -80,34 +81,75 @@ export function getWorkoutForDate(date) {
   return fetchJson(`${WORKOUT_API}/${date}`);
 }
 
+export function getWorkoutDraft(date, exerciseName) {
+  return fetchJson(
+    `${WORKOUT_API}/drafts/${encodeURIComponent(date)}/${encodeURIComponent(exerciseName)}`
+  );
+}
+
+export function saveWorkoutDraft(date, exerciseName, draft) {
+  return queueDraftRequest(date, exerciseName, 'PUT', { draft });
+}
+
+export function clearWorkoutDraft(date, exerciseName) {
+  return queueDraftRequest(date, exerciseName, 'DELETE');
+}
+
+function queueDraftRequest(date, exerciseName, method, body) {
+  const url = `${WORKOUT_API}/drafts/${encodeURIComponent(date)}/${encodeURIComponent(exerciseName)}`;
+  const key = JSON.stringify([getToken(), url]);
+  const previous = draftQueue.get(key) || Promise.resolve();
+  const request = previous.catch(() => {}).then(() => fetchJson(url, {
+    method,
+    ...(body && { body: JSON.stringify(body) }),
+  }));
+  draftQueue.set(key, request);
+  request.finally(() => {
+    if (draftQueue.get(key) === request) draftQueue.delete(key);
+  }).catch(() => {});
+  return request;
+}
+
 export async function addSetToExercise(date, exerciseName, bodyPart, newSet) {
-  const current = await getWorkoutForDate(date);
-  const entry = current.find((exercise) => exercise.exercise === exerciseName);
-  const sets = entry ? [...entry.sets, newSet] : [newSet];
-  const nextWorkouts = entry
-    ? current.map((workout) => workout.exercise === exerciseName ? { ...workout, bodyPart, sets } : workout)
-    : [...current, { exercise: exerciseName, bodyPart, sets }];
-  return saveWorkoutForDate(date, nextWorkouts);
+  return mutateSet(date, {
+    action: 'add',
+    exercise: exerciseName,
+    bodyPart,
+    set: newSet,
+  });
 }
 
 export async function removeSet(date, exerciseName, setIndex) {
   const current = await getWorkoutForDate(date);
   const entry = current.find((exercise) => exercise.exercise === exerciseName);
   if (!entry) return current;
-  const sets = entry.sets.filter((_, index) => index !== setIndex);
-  const nextWorkouts = sets.length > 0
-    ? current.map((workout) => workout.exercise === exerciseName ? { ...workout, sets } : workout)
-    : current.filter((workout) => workout.exercise !== exerciseName);
-  return saveWorkoutForDate(date, nextWorkouts);
+  return mutateSet(date, {
+    action: 'remove',
+    exercise: exerciseName,
+    setIndex,
+    expectedSet: entry.sets[setIndex],
+  });
 }
 
 export async function updateSet(date, exerciseName, setIndex, updatedFields) {
   const current = await getWorkoutForDate(date);
   const entry = current.find((exercise) => exercise.exercise === exerciseName);
   if (!entry || !entry.sets[setIndex]) return current;
-  const sets = entry.sets.map((set, index) => index === setIndex ? { ...set, ...updatedFields } : set);
-  const nextWorkouts = current.map((workout) => workout.exercise === exerciseName ? { ...workout, sets } : workout);
-  return saveWorkoutForDate(date, nextWorkouts);
+  return mutateSet(date, {
+    action: 'update',
+    exercise: exerciseName,
+    setIndex,
+    expectedSet: entry.sets[setIndex],
+    set: { ...entry.sets[setIndex], ...updatedFields },
+  });
+}
+
+function mutateSet(date, mutation) {
+  invalidateWorkoutCache();
+  return fetchJson(`${WORKOUT_API}/${date}/sets`, {
+    method: 'POST',
+    body: JSON.stringify({ ...mutation, operationId: crypto.randomUUID() }),
+  });
 }
 
 export function getWorkoutDates(month) {
