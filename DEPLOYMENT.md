@@ -21,6 +21,15 @@ Set backend environment variables in Render:
 - `OPENAI_MODEL=gpt-4o-mini` (optional; defaults to `gpt-4o-mini`)
 - `OPENAI_BASE_URL=https://api.openai.com/v1` (optional; supports compatible providers)
 
+The **AI Coach** tab shows recorded workout metrics even without a provider key.
+Generated coaching is enabled only when `OPENAI_API_KEY` is set in the Render
+service environment. Keep the key on Render; never add it to Vercel, source
+control, or a `VITE_` variable. A signed-in user can check availability through
+`GET /api/ai-analysis/status`. On request, LiftLog sends a bounded summary of
+calculated workout metrics and any saved training profile fields to the
+configured provider; raw set entries remain on the LiftLog server. The server limits generation to six requests per user per
+hour and caps each provider request at 500 output tokens and 20 seconds.
+
 If you add a custom frontend domain, include both origins in `FRONTEND_URLS` separated by commas:
 
 `FRONTEND_URLS=https://app.example.com,https://your-project.vercel.app`

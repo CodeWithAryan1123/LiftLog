@@ -1,17 +1,38 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { query } from '../db.js';
 import auth from '../middleware/auth.js';
 import { getWorkoutContext } from '../services/workoutContext.js';
 import {
   generateWorkoutAnalysis,
   hasSufficientHistory,
+  isAnalysisConfigured,
 } from '../services/workoutAnalysis.js';
 
 const router = Router();
 router.use(auth);
 
-router.post('/', async (req, res) => {
+const analysisLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 6,
+  keyGenerator: (req) => req.userId,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'AI coach limit reached. Please try again in an hour.', code: 'AI_RATE_LIMITED' },
+});
+
+router.get('/status', (_req, res) => {
+  res.json({ available: isAnalysisConfigured() });
+});
+
+router.post('/', analysisLimiter, async (req, res) => {
   try {
+    if (!isAnalysisConfigured()) {
+      return res.status(503).json({
+        error: 'AI coach is not configured yet. Ask the project owner to enable it.',
+        code: 'AI_NOT_CONFIGURED',
+      });
+    }
     const context = await getWorkoutContext(req.userId, query);
     if (!hasSufficientHistory(context)) {
       return res.status(422).json({
@@ -37,7 +58,7 @@ router.post('/', async (req, res) => {
     if (err.code === 'AI_RATE_LIMITED') {
       return res.status(429).json({ error: err.message, code: err.code });
     }
-    if (err.code === 'AI_PROVIDER_ERROR' || err.code === 'AI_INVALID_RESPONSE') {
+    if (err.code === 'AI_PROVIDER_ERROR' || err.code === 'AI_INVALID_RESPONSE' || err.code === 'AI_PROVIDER_AUTH') {
       console.error('POST /ai-analysis provider error:', err.message);
       return res.status(502).json({ error: err.message, code: err.code });
     }

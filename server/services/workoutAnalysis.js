@@ -9,6 +9,10 @@ function providerConfig(env = process.env) {
   };
 }
 
+export function isAnalysisConfigured(env = process.env) {
+  return Boolean(typeof env.OPENAI_API_KEY === 'string' && env.OPENAI_API_KEY.trim());
+}
+
 function analysisInput(context) {
   const profile = context.profile
     ? Object.fromEntries(
@@ -23,9 +27,33 @@ function analysisInput(context) {
     : null;
 
   return {
-    history: context.history,
-    analytics: context.analytics,
-    exerciseProgression: context.exerciseProgression,
+    history: {
+      totalWorkoutDays: context.history.totalWorkoutDays,
+      firstWorkoutDate: context.history.firstWorkoutDate,
+      latestWorkoutDate: context.history.latestWorkoutDate,
+    },
+    analytics: {
+      allTime: context.analytics.allTime,
+      muscleGroups: context.analytics.muscleGroups.slice(0, 12),
+    },
+    exerciseProgression: context.exerciseProgression
+      .slice()
+      .sort((a, b) => (b.latestDate || '').localeCompare(a.latestDate || ''))
+      .slice(0, 12)
+      .map((item) => ({
+        exercise: item.exercise,
+        bodyPart: item.bodyPart,
+        firstDate: item.firstDate,
+        latestDate: item.latestDate,
+        bestEstimated1RM: item.bestEstimated1RM,
+        progressionPercent: item.progressionPercent,
+        performances: item.performances.slice(-8).map((performance) => ({
+          date: performance.date,
+          sets: performance.sets,
+          volume: performance.volume,
+          estimated1RM: performance.estimated1RM,
+        })),
+      })),
     profile,
   };
 }
@@ -57,7 +85,7 @@ function parseAnalysis(content) {
   if (
     !parsed
     || typeof parsed !== 'object'
-    || required.some((field) => typeof parsed[field] !== 'string')
+    || required.some((field) => typeof parsed[field] !== 'string' || !parsed[field].trim())
     || !Array.isArray(parsed.suggestions)
     || parsed.suggestions.length < 2
     || parsed.suggestions.length > 3
@@ -87,8 +115,8 @@ export async function generateWorkoutAnalysis(context, {
   timeoutMs = 20_000,
 } = {}) {
   const config = providerConfig(env);
-  if (!config.apiKey) {
-    const error = new Error('AI analysis is not configured. Set OPENAI_API_KEY on the server.');
+  if (!isAnalysisConfigured(env)) {
+    const error = new Error('AI coach is not configured yet. Ask the project owner to enable it.');
     error.code = 'AI_NOT_CONFIGURED';
     throw error;
   }
@@ -131,16 +159,27 @@ export async function generateWorkoutAnalysis(context, {
 
   if (!response.ok) {
     const error = new Error(
-      response.status === 429
+      response.status === 401 || response.status === 403
+        ? 'The AI provider rejected the server key. Ask the project owner to check its configuration.'
+        : response.status === 429
         ? 'The AI analysis service is rate limited. Please try again shortly.'
         : 'The AI analysis service is unavailable. Please try again later.'
     );
-    error.code = response.status === 429 ? 'AI_RATE_LIMITED' : 'AI_PROVIDER_ERROR';
+    error.code = response.status === 401 || response.status === 403
+      ? 'AI_PROVIDER_AUTH'
+      : response.status === 429 ? 'AI_RATE_LIMITED' : 'AI_PROVIDER_ERROR';
     error.status = response.status;
     throw error;
   }
 
-  const payload = await response.json();
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    const error = new Error('The AI analysis service returned an invalid response.');
+    error.code = 'AI_INVALID_RESPONSE';
+    throw error;
+  }
   const content = payload?.choices?.[0]?.message?.content;
   if (typeof content !== 'string') {
     const error = new Error('The AI analysis service returned no analysis.');

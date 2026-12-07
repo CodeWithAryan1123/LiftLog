@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getWorkoutAnalytics } from '../utils/storage';
 import './AnalyticsDashboard.css';
-import WorkoutAnalysis from './WorkoutAnalysis';
 
 function number(value, digits = 0) {
   return Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: digits });
@@ -145,7 +144,6 @@ export default function AnalyticsDashboard({ refreshKey }) {
           </div>
         </>
       ) : null}
-      <WorkoutAnalysis />
     </div>
   );
 }

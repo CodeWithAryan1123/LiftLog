@@ -8,6 +8,10 @@
 .coach-last-updated { display: block; margin-top: 0.55rem; color: var(--text-muted); }
 .workout-analysis-error { margin-bottom: 1rem; padding: 0.8rem 1rem; border: 1px solid rgba(240,113,120,.2); border-radius: var(--r-sm); color: var(--danger); background: var(--danger-soft); }
 .coach-summary-grid, .coach-dashboard-grid { display: grid; grid-template-columns: 1.5fr 1fr; gap: 1rem; }
+.coach-insight-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+.coach-insight { padding: 1.15rem; border: 1px solid var(--border-default); border-radius: var(--r-lg); background: var(--bg-card); }
+.coach-insight h4 { margin: 0 0 .55rem; color: var(--accent); font-size: .85rem; }
+.coach-insight p { margin: 0; color: var(--text-secondary); line-height: 1.55; }
 .coach-summary-card, .coach-transparency-card, .coach-panel { border: 1px solid var(--border-default); border-radius: var(--r-lg); background: var(--bg-card); }
 .coach-summary-card { padding: 1.25rem; }
 .coach-transparency-card { display: flex; flex-direction: column; justify-content: center; padding: 1.25rem; }
@@ -73,3 +77,4 @@
 .coach-empty p { max-width: 420px; margin: .45rem auto 0; line-height: 1.5; }
 @media (max-width: 800px) { .coach-summary-grid, .coach-dashboard-grid { grid-template-columns: 1fr; } .coach-metrics { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 560px) { .workout-analysis-panel { padding: 1rem; } .workout-analysis-head { flex-direction: column; } .workout-analysis-button { width: 100%; } .coach-summary-notes, .coach-recommendations { grid-template-columns: 1fr; } .coach-metric { padding: .8rem; } .coach-metric strong { font-size: 1.05rem; } .coach-quality { float: none; display: inline-block; margin-left: .35rem; } }
+@media (max-width: 800px) { .coach-insight-grid { grid-template-columns: 1fr; } }

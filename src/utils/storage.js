@@ -167,6 +167,10 @@ export function generateWorkoutAnalysis() {
   return fetchJson(AI_ANALYSIS_API, { method: 'POST' });
 }
 
+export function getAIStatus() {
+  return fetchJson(`${AI_ANALYSIS_API}/status`);
+}
+
 export function getAIContext() {
   return fetchJson(AI_CONTEXT_API);
 }

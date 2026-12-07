@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { generateWorkoutAnalysis, getAIContext } from '../utils/storage';
+import { generateWorkoutAnalysis, getAIContext, getAIStatus } from '../utils/storage';
 import './WorkoutAnalysis.css';
 
 const WEIGHT_UNIT = 'kg';
@@ -72,40 +72,23 @@ export default function WorkoutAnalysis() {
   const [contextLoading, setContextLoading] = useState(true);
   const [error, setError] = useState('');
   const [lastGenerated, setLastGenerated] = useState(null);
-
-  async function loadContext() {
-    setContextLoading(true);
-    try {
-      setContext(await getAIContext());
-    } catch (err) {
-      setError(err.message || 'Unable to load workout insights.');
-    } finally {
-      setContextLoading(false);
-    }
-  }
+  const [available, setAvailable] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
-    const loadWhenIdle = () => {
-      if (!cancelled) loadContext();
-    };
-    const idleCallback = window.requestIdleCallback;
-    if (idleCallback) {
-      const idleId = idleCallback(loadWhenIdle, { timeout: 1500 });
-      return () => {
-        cancelled = true;
-        window.cancelIdleCallback?.(idleId);
-      };
-    }
-
-    const timeoutId = window.setTimeout(loadWhenIdle, 500);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timeoutId);
-    };
+    Promise.allSettled([getAIStatus(), getAIContext()]).then(([status, workoutContext]) => {
+      if (cancelled) return;
+      if (status.status === 'fulfilled') setAvailable(status.value.available === true);
+      else setError('Unable to check AI coach availability. Reload this page to try again.');
+      if (workoutContext.status === 'fulfilled') setContext(workoutContext.value);
+      else setError(workoutContext.reason?.message || 'Unable to load workout insights.');
+      setContextLoading(false);
+    });
+    return () => { cancelled = true; };
   }, []);
 
   async function handleGenerate() {
+    if (available !== true || !context?.history?.totalWorkoutDays || loading) return;
     setLoading(true);
     setError('');
     try {
@@ -149,7 +132,8 @@ export default function WorkoutAnalysis() {
   if (!context || snapshot.workouts === 0) {
     return (
       <section className="workout-analysis-panel" aria-labelledby="workout-analysis-title">
-        <CoachHeader loading={loading} lastGenerated={lastGenerated} onGenerate={handleGenerate} />
+        <CoachHeader loading={loading} available={available} canGenerate={false} lastGenerated={lastGenerated} onGenerate={handleGenerate} />
+        {available === false && <div className="workout-analysis-error" role="status">AI-generated analysis is awaiting server configuration. The project owner needs to add the provider key in Render.</div>}
         {error && <div className="workout-analysis-error" role="alert">{error}</div>}
         <div className="coach-empty"><span className="coach-empty-icon">✦</span><h3>Your coach is ready when you are</h3><p>Log your first completed workout to unlock personalized insights, trends, and next moves.</p></div>
       </section>
@@ -167,7 +151,8 @@ export default function WorkoutAnalysis() {
 
   return (
     <section className="workout-analysis-panel" aria-labelledby="workout-analysis-title">
-      <CoachHeader loading={loading} lastGenerated={lastGenerated} onGenerate={handleGenerate} />
+      <CoachHeader loading={loading} available={available} canGenerate lastGenerated={lastGenerated} onGenerate={handleGenerate} />
+      {available === false && <div className="workout-analysis-error" role="status">AI-generated analysis is awaiting server configuration. The workout metrics below remain available; the project owner needs to add the provider key in Render.</div>}
       {error && <div className="workout-analysis-error" role="alert">{error}</div>}
 
       <div className="coach-summary-grid">
@@ -181,6 +166,17 @@ export default function WorkoutAnalysis() {
         </div>
         <div className="coach-transparency-card"><span className="coach-card-kicker">Data transparency</span><strong>{snapshot.workouts} workout day{snapshot.workouts === 1 ? '' : 's'} analyzed</strong><p>{dateLabel(context.history.firstWorkoutDate)} — {dateLabel(context.history.latestWorkoutDate)}</p><small>{snapshot.quality.detail} Metrics shown below are based only on your recorded workouts.</small></div>
       </div>
+
+      {result?.analysis && (
+        <section className="coach-section" aria-label="AI coaching insights">
+          <SectionHeading title="Coaching insights" detail="Generated from your recorded training history" />
+          <div className="coach-insight-grid">
+            <div className="coach-insight"><h4>Strength progression</h4><p>{result.analysis.strengthProgression}</p></div>
+            <div className="coach-insight"><h4>Consistency</h4><p>{result.analysis.consistency}</p></div>
+            <div className="coach-insight"><h4>Muscle-group balance</h4><p>{result.analysis.muscleGroups}</p></div>
+          </div>
+        </section>
+      )}
 
       <section className="coach-section">
         <SectionHeading title="Performance snapshot" detail="Real metrics from your full recorded history" />
@@ -219,8 +215,9 @@ export default function WorkoutAnalysis() {
   );
 }
 
-function CoachHeader({ loading, lastGenerated, onGenerate }) {
-  return <div className="workout-analysis-head"><div><p className="analytics-eyebrow">Personalized insight</p><h2 id="workout-analysis-title">AI workout analysis</h2><p>Clear coaching insights from the workouts you actually logged.</p>{lastGenerated && <small className="coach-last-updated">Last analyzed {lastGenerated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</small>}</div><button type="button" className="workout-analysis-button" onClick={onGenerate} disabled={loading}>{loading ? 'Analyzing...' : 'Generate fresh analysis'}</button></div>;
+function CoachHeader({ loading, available, canGenerate, lastGenerated, onGenerate }) {
+  const label = loading ? 'Analyzing...' : available === false ? 'AI unavailable' : available === null ? 'Checking AI...' : 'Generate fresh analysis';
+  return <div className="workout-analysis-head"><div><p className="analytics-eyebrow">Personalized insight</p><h2 id="workout-analysis-title">AI workout analysis</h2><p>Clear coaching insights from the workouts you actually logged.</p><small className="coach-last-updated">Generating sends summarized workout metrics and your saved training profile to the configured AI provider.</small>{lastGenerated && <small className="coach-last-updated">Last analyzed {lastGenerated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</small>}</div><button type="button" className="workout-analysis-button" onClick={onGenerate} disabled={loading || available !== true || !canGenerate}>{label}</button></div>;
 }
 
 function SectionHeading({ title, detail }) {

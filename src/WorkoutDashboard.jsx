@@ -12,6 +12,7 @@ import './App.css';
 const WorkoutLogger = lazy(() => import('./components/WorkoutLogger'));
 const PRTracker = lazy(() => import('./components/PRTracker'));
 const AnalyticsDashboard = lazy(() => import('./components/AnalyticsDashboard'));
+const WorkoutAnalysis = lazy(() => import('./components/WorkoutAnalysis'));
 
 const HISTORY_MAX_AGE_MS = 60_000;
 
@@ -159,6 +160,13 @@ export default function WorkoutDashboard() {
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="4" y1="19" x2="4" y2="5"/><line x1="4" y1="19" x2="20" y2="19"/><polyline points="7 15 10 11 13 13 19 7"/></svg>
               Analytics
             </button>
+            <button
+              className={`nav-btn ${activeTab === 'coach' ? 'nav-active' : ''}`}
+              onClick={() => setActiveTab('coach')}
+            >
+              <span aria-hidden="true">✦</span>
+              AI Coach
+            </button>
           </nav>
           <div className="app-user">
             <span className="app-username">{user.name}</span>
@@ -277,7 +285,7 @@ export default function WorkoutDashboard() {
             <PRTracker refreshKey={refreshKey} />
           </Suspense>
         </main>
-      ) : (
+      ) : activeTab === 'analytics' ? (
         <main className="app-main app-main-single analytics-main">
           <Suspense fallback={
             <div className="app-loading">
@@ -285,6 +293,12 @@ export default function WorkoutDashboard() {
             </div>
           }>
             <AnalyticsDashboard refreshKey={refreshKey} />
+          </Suspense>
+        </main>
+      ) : (
+        <main className="app-main app-main-single analytics-main">
+          <Suspense fallback={<div className="app-loading"><div className="app-loading-spinner small" /></div>}>
+            <WorkoutAnalysis />
           </Suspense>
         </main>
       )}

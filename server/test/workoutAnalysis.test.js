@@ -4,6 +4,7 @@ import {
   analysisInput,
   generateWorkoutAnalysis,
   hasSufficientHistory,
+  isAnalysisConfigured,
   parseAnalysis,
 } from '../services/workoutAnalysis.js';
 
@@ -21,6 +22,37 @@ test('only sends workout metrics and relevant profile fields to the provider', (
   assert.deepEqual(input.profile, context.profile);
 });
 
+test('bounds AI context and excludes raw workout entries', () => {
+  const many = {
+    ...context,
+    history: {
+      ...context.history,
+      recentWorkouts: [{ date: '2026-01-08', exercises: [{ exercise: 'Private note', sets: [] }] }],
+    },
+    analytics: {
+      ...context.analytics,
+      muscleGroups: Array.from({ length: 20 }, (_, i) => ({ name: `Group ${i}` })),
+    },
+    exerciseProgression: Array.from({ length: 20 }, (_, i) => ({
+      exercise: `Exercise ${i}`,
+      latestDate: `2026-01-${String(i + 1).padStart(2, '0')}`,
+      performances: Array.from({ length: 20 }, (_, j) => ({
+        date: `2026-01-${String(j + 1).padStart(2, '0')}`,
+        sets: 2,
+        volume: 100,
+        estimated1RM: 50,
+        rawSet: 'not shared',
+      })),
+    })),
+  };
+  const input = analysisInput(many);
+  assert.equal(input.history.recentWorkouts, undefined);
+  assert.equal(input.analytics.muscleGroups.length, 12);
+  assert.equal(input.exerciseProgression.length, 12);
+  assert.equal(input.exerciseProgression[0].performances.length, 8);
+  assert.doesNotMatch(JSON.stringify(input), /Private note|not shared/);
+});
+
 test('requires recorded workout history', () => {
   assert.equal(hasSufficientHistory({ history: { totalWorkoutDays: 0 } }), false);
   assert.equal(hasSufficientHistory(context), true);
@@ -28,6 +60,19 @@ test('requires recorded workout history', () => {
 
 test('rejects malformed provider output', () => {
   assert.throws(() => parseAnalysis('{}'), /incomplete response/);
+  assert.throws(() => parseAnalysis(JSON.stringify({
+    summary: ' ', strengthProgression: 'a', consistency: 'b', muscleGroups: 'c', suggestions: ['d', 'e'],
+  })), /incomplete response/);
+});
+
+test('reports an invalid server credential clearly', async () => {
+  await assert.rejects(
+    () => generateWorkoutAnalysis(context, {
+      env: { OPENAI_API_KEY: 'invalid-key' },
+      fetchImpl: async () => ({ ok: false, status: 401 }),
+    }),
+    (error) => error.code === 'AI_PROVIDER_AUTH' && /server key/.test(error.message)
+  );
 });
 
 test('sends authenticated provider request and parses grounded report', async () => {
@@ -74,4 +119,10 @@ test('does not fabricate a result when credentials are missing', async () => {
     () => generateWorkoutAnalysis(context, { env: {} }),
     (error) => error.code === 'AI_NOT_CONFIGURED'
   );
+});
+
+test('reports AI availability only when a nonempty provider key exists', () => {
+  assert.equal(isAnalysisConfigured({}), false);
+  assert.equal(isAnalysisConfigured({ OPENAI_API_KEY: '   ' }), false);
+  assert.equal(isAnalysisConfigured({ OPENAI_API_KEY: 'test-key' }), true);
 });
