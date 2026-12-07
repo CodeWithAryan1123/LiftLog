@@ -58,6 +58,9 @@ router.post('/', analysisLimiter, async (req, res) => {
     if (err.code === 'AI_RATE_LIMITED') {
       return res.status(429).json({ error: err.message, code: err.code });
     }
+    if (err.code === 'AI_QUOTA_EXCEEDED') {
+      return res.status(503).json({ error: err.message, code: err.code });
+    }
     if (err.code === 'AI_PROVIDER_ERROR' || err.code === 'AI_INVALID_RESPONSE' || err.code === 'AI_PROVIDER_AUTH') {
       console.error('POST /ai-analysis provider error:', err.message);
       return res.status(502).json({ error: err.message, code: err.code });

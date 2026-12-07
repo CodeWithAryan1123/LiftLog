@@ -158,16 +158,35 @@ export async function generateWorkoutAnalysis(context, {
   }
 
   if (!response.ok) {
+    let providerError;
+    try {
+      providerError = (await response.json())?.error;
+    } catch {
+      // A provider may return a non-JSON error page.
+    }
+    const quotaCodes = new Set([
+      'insufficient_quota',
+      'credit_balance_exhausted',
+      'organization_usage_limit_exceeded',
+      'organization_spend_limit_exceeded',
+      'project_spend_limit_exceeded',
+      'api_key_spend_limit_exceeded',
+    ]);
+    const quotaExceeded = response.status === 429
+      && (quotaCodes.has(providerError?.code) || providerError?.type === 'insufficient_quota');
     const error = new Error(
       response.status === 401 || response.status === 403
         ? 'The AI provider rejected the server key. Ask the project owner to check its configuration.'
+        : quotaExceeded
+          ? 'OpenAI API credits or a usage limit are blocking analysis. Check API billing, balance, and project limits.'
         : response.status === 429
-        ? 'The AI analysis service is rate limited. Please try again shortly.'
-        : 'The AI analysis service is unavailable. Please try again later.'
+          ? 'The AI provider is temporarily rate limited. Please try again shortly.'
+          : 'The AI analysis service is unavailable. Please try again later.'
     );
     error.code = response.status === 401 || response.status === 403
       ? 'AI_PROVIDER_AUTH'
-      : response.status === 429 ? 'AI_RATE_LIMITED' : 'AI_PROVIDER_ERROR';
+      : quotaExceeded ? 'AI_QUOTA_EXCEEDED'
+        : response.status === 429 ? 'AI_RATE_LIMITED' : 'AI_PROVIDER_ERROR';
     error.status = response.status;
     throw error;
   }

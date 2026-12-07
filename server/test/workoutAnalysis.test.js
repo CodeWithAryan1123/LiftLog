@@ -75,6 +75,32 @@ test('reports an invalid server credential clearly', async () => {
   );
 });
 
+test('distinguishes exhausted API quota from a temporary provider rate limit', async () => {
+  const options = { env: { OPENAI_API_KEY: 'test-key' } };
+  await assert.rejects(
+    () => generateWorkoutAnalysis(context, {
+      ...options,
+      fetchImpl: async () => ({
+        ok: false,
+        status: 429,
+        json: async () => ({ error: { code: 'credit_balance_exhausted', type: 'insufficient_quota' } }),
+      }),
+    }),
+    (error) => error.code === 'AI_QUOTA_EXCEEDED' && /billing, balance/.test(error.message)
+  );
+  await assert.rejects(
+    () => generateWorkoutAnalysis(context, {
+      ...options,
+      fetchImpl: async () => ({
+        ok: false,
+        status: 429,
+        json: async () => ({ error: { code: 'rate_limit_exceeded', type: 'rate_limit_exceeded' } }),
+      }),
+    }),
+    (error) => error.code === 'AI_RATE_LIMITED' && /temporarily/.test(error.message)
+  );
+});
+
 test('sends authenticated provider request and parses grounded report', async () => {
   let request;
   const report = {
